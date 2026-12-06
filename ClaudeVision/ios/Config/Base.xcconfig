@@ -1,0 +1,14 @@
+// Defaults. Don't put your own values here: run ./setup.sh, or copy
+// Local.xcconfig.example to Local.xcconfig and edit that (git ignores it).
+
+DEVELOPMENT_TEAM =
+PRODUCT_BUNDLE_IDENTIFIER = com.example.visionclaude
+
+// NO  = Bluetooth Classic video. Works with a free Apple ID (Personal Team).
+// YES = Wi-Fi video (higher quality). Needs a paid Apple Developer Program team,
+//       because Apple only grants the Hotspot + Wi-Fi Info capabilities to paid teams.
+VC_WIFI_STREAMING = NO
+CODE_SIGN_ENTITLEMENTS = ClaudeVision/ClaudeVision.entitlements
+CODE_SIGN_STYLE = Automatic
+
+#include? "Local.xcconfig"

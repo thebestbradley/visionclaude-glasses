@@ -5,6 +5,7 @@ import UIKit
 enum SessionState: String {
     case disconnected = "Disconnected"
     case idle = "Ready"
+    case standby = "Waiting for wake word"
     case listening = "Listening"
     case thinking = "Thinking"
     case speaking = "Speaking"
@@ -106,6 +107,7 @@ class SessionViewModel: ObservableObject {
                 guard let self else { return }
 
                 self.transcript.append(TranscriptMessage(role: .assistant, text: text))
+                self.lastReplyAsked = text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
                 self.isProcessing = false
 
                 if let audioUrl, let url = URL(string: audioUrl) {
@@ -284,6 +286,10 @@ class SessionViewModel: ObservableObject {
     // MARK: - Voice
 
     func toggleListening() {
+        if state == .standby {
+            talkPressed("screen")
+            return
+        }
         if speechManager.isListening {
             speechManager.stopListening()
             state = .idle
@@ -292,41 +298,80 @@ class SessionViewModel: ObservableObject {
         }
     }
 
-    /// Wake-word mode: sentences are only sent until this time without "Hey Mars".
-    private var armedUntil: Date = .distantPast
+    /// Wake-word mode: true while what's said next will be sent without "Hey Mars"
+    /// (after the wake word alone, a glasses button press, or a reply that asked a question).
+    private var armed = false
+    private var armTimer: Timer?
+    /// The last reply ended with a question, so a follow-up is expected.
+    private var lastReplyAsked = false
     private static let followUpWindow: TimeInterval = 8
-    private static let buttonWindow: TimeInterval = 12
+    private static let buttonWindow: TimeInterval = 10
+
+    private var wakeMode: Bool { config.listenMode == "wake" }
 
     func startListening(followUp: Bool) {
-        if followUp { armedUntil = Date().addingTimeInterval(Self.followUpWindow) }
+        if followUp && wakeMode && lastReplyAsked { arm(for: Self.followUpWindow) }
         startListening()
     }
 
-    /// Glasses button / touchpad: start listening now, fresh, and send whatever
-    /// is said next (until a pause), no wake word needed.
+    private func arm(for seconds: TimeInterval) {
+        armed = true
+        if state == .standby { state = .listening }
+        scheduleDisarm(after: seconds)
+    }
+
+    private func scheduleDisarm(after seconds: TimeInterval) {
+        armTimer?.invalidate()
+        armTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.armed else { return }
+                // Still talking: wait for the pause instead of cutting off mid-sentence.
+                if !self.speechManager.transcribedText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    self.scheduleDisarm(after: 1.5)
+                    return
+                }
+                self.disarm(tone: true)
+            }
+        }
+    }
+
+    private func disarm(tone: Bool) {
+        armTimer?.invalidate()
+        armTimer = nil
+        guard armed else { return }
+        armed = false
+        if wakeMode && state == .listening {
+            state = .standby
+            if tone { speechManager.playEarcon(up: false) }
+        }
+    }
+
+    /// Glasses button / touchpad / on-screen mic in standby: start listening now,
+    /// fresh, and send whatever is said next (until a pause), no wake word needed.
     func talkPressed(_ source: String) {
         guard isConnected else { return }
         print("[Session] Talk pressed (\(source))")
-        armedUntil = Date().addingTimeInterval(Self.buttonWindow)
         if speechManager.isSpeaking { speechManager.stopSpeaking() }
-        speechManager.playEarcon()
+        speechManager.playEarcon(up: true)
+        armed = true
         startListening()
+        scheduleDisarm(after: Self.buttonWindow)
     }
 
     /// Returns the text to send, or nil to ignore it and keep listening.
     private func gate(_ text: String) -> String? {
         let stripped = Self.stripWakeWord(text, word: config.wakeWord)
-        if config.listenMode != "wake" { return stripped ?? text }
+        if !wakeMode { return stripped ?? text }
         if let rest = stripped {
             if rest.isEmpty {
                 // Just "Hey Mars": listen for the actual request.
-                armedUntil = Date().addingTimeInterval(Self.buttonWindow)
-                speechManager.playEarcon()
+                speechManager.playEarcon(up: true)
+                arm(for: Self.buttonWindow)
                 return nil
             }
             return rest
         }
-        return Date() < armedUntil ? text : nil
+        return armed ? text : nil
     }
 
     /// "Hey Mars, turn off the lamp" -> "turn off the lamp"; "Hey Mars" -> "";
@@ -352,8 +397,9 @@ class SessionViewModel: ObservableObject {
             speechManager.stopSpeaking()
         }
         do {
+            speechManager.contextualStrings = ["Hey \(config.wakeWord)", config.wakeWord]
             try speechManager.startListening()
-            state = .listening
+            state = (wakeMode && !armed) ? .standby : .listening
             errorMessage = nil
         } catch {
             errorMessage = "Mic: \(error.localizedDescription)"
@@ -369,10 +415,11 @@ class SessionViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if let send = self.gate(text) {
-                    self.armedUntil = .distantPast
+                    self.armTimer?.invalidate()
+                    self.armed = false
                     await self.handleUserSpeech(send)
                 } else {
-                    print("[Session] Ignored (no wake word): \"\(text.prefix(40))\"")
+                    print("[Session] Heard, not sent (no wake word): \"\(text.prefix(60))\"")
                     self.startListening()
                 }
             }
@@ -416,6 +463,7 @@ class SessionViewModel: ObservableObject {
             if !token.isEmpty,
                let result = await HomeAssistantClient(baseURL: haURL, token: token).handle(text) {
                 transcript.append(TranscriptMessage(role: .assistant, text: result.speech))
+                lastReplyAsked = result.speech.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
                 state = .speaking
                 speechManager.speak(result.speech)
                 observeSpeechCompletion()

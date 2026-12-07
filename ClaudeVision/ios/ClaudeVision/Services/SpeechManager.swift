@@ -151,6 +151,9 @@ class SpeechManager: NSObject, ObservableObject {
     // Fallback TTS — Apple (if no ElevenLabs key)
     private let appleSynthesizer = AVSpeechSynthesizer()
 
+    /// Words to bias recognition toward (the wake word).
+    var contextualStrings: [String] = []
+
     // Pause detection
     private var silenceTimer: Timer?
     private var pauseThreshold: TimeInterval = 1.5
@@ -220,6 +223,7 @@ class SpeechManager: NSObject, ObservableObject {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
+        request.contextualStrings = contextualStrings
 
         if speechRecognizer?.supportsOnDeviceRecognition == true {
             request.requiresOnDeviceRecognition = true
@@ -308,12 +312,12 @@ class SpeechManager: NSObject, ObservableObject {
         }
     }
 
-    /// Short two-note tone: "I'm listening".
+    /// Short two-note tone: rising = "I'm listening", falling = "stopped listening".
     private var earconPlayer: AVAudioPlayer?
-    func playEarcon() {
+    func playEarcon(up: Bool = true) {
         let rate = 16000, dur = 0.09
         var pcm = [Int16]()
-        for f in [660.0, 990.0] {
+        for f in (up ? [660.0, 990.0] : [990.0, 660.0]) {
             let n = Int(Double(rate) * dur)
             for i in 0..<n {
                 let env = min(1, Double(min(i, n - i)) / 160)

@@ -590,6 +590,7 @@ struct ContentView: View {
         switch viewModel.state {
         case .disconnected: Image(systemName: "wifi.slash")
         case .idle: Image(systemName: "checkmark")
+        case .standby: Image(systemName: "ear")
         case .listening: Image(systemName: "waveform")
         case .thinking: Image(systemName: "brain")
         case .speaking: Image(systemName: "speaker.wave.2.fill")
@@ -600,6 +601,7 @@ struct ContentView: View {
         switch viewModel.state {
         case .disconnected: return .red
         case .idle: return .green
+        case .standby: return .green
         case .listening: return .anthropicOrange
         case .thinking: return .yellow
         case .speaking: return .blue

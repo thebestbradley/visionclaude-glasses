@@ -13,6 +13,17 @@ struct HomeAssistantClient {
         let speech: String
     }
 
+    /// Sentences that point at something ("turn that off", "lights in here",
+    /// "this is the floor lamp") need the glasses image, so they skip the fast
+    /// path and go straight to Claude.
+    static func needsVision(_ text: String) -> Bool {
+        let words = Set(text.lowercased()
+            .components(separatedBy: CharacterSet.letters.inverted)
+            .filter { !$0.isEmpty })
+        let pointing: Set<String> = ["this", "that", "these", "those", "here", "it", "them", "there", "remember"]
+        return !words.isDisjoint(with: pointing)
+    }
+
     let baseURL: URL
     let token: String
     var timeout: TimeInterval = 2.5

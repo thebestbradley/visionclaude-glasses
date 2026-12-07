@@ -342,7 +342,8 @@ class SessionViewModel: ObservableObject {
         errorMessage = nil
 
         // Fast path: plain home commands go straight to Home Assistant.
-        if config.homeAssistantFirst, let haURL = config.homeAssistantBaseURL {
+        if config.homeAssistantFirst, let haURL = config.homeAssistantBaseURL,
+           !HomeAssistantClient.needsVision(text) {
             let token = HomeAssistantToken.load()
             if !token.isEmpty,
                let result = await HomeAssistantClient(baseURL: haURL, token: token).handle(text) {

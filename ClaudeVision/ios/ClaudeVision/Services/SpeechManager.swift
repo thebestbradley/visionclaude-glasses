@@ -159,6 +159,8 @@ class SpeechManager: NSObject, ObservableObject {
     private var pauseThreshold: TimeInterval = 1.5
     var onSpeechPause: ((String) -> Void)?
     var onSpeechFinished: (() -> Void)?
+    /// Recognition stopped by itself (error/timeout), not because speech was handled.
+    var onRecognitionEnded: (() -> Void)?
 
     override init() {
         super.init()
@@ -257,12 +259,21 @@ class SpeechManager: NSObject, ObservableObject {
                     self.resetSilenceTimer()
                     if result.isFinal { self.handleFinalResult() }
                 }
-                if error != nil { self.stopListening() }
+                if let error {
+                    // Apple ends recognition on its own (e.g. "no speech detected"
+                    // after silence). Tell the owner so it can restart while waiting
+                    // for the wake word, instead of silently going deaf.
+                    let ns = error as NSError
+                    print("[Speech] Recognition ended: \(ns.domain) \(ns.code)")
+                    self.stopListening()
+                    self.onRecognitionEnded?()
+                }
             }
         }
 
         isListening = true
         transcribedText = ""
+        print("[Speech] Listening (\(recordingFormat.sampleRate) Hz)")
     }
 
     func stopListening() {
@@ -293,7 +304,11 @@ class SpeechManager: NSObject, ObservableObject {
 
     private func handleFinalResult() {
         let text = transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else {
+            stopListening()
+            onRecognitionEnded?()
+            return
+        }
         stopListening()
         onSpeechPause?(text)
     }

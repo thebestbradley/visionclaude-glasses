@@ -301,6 +301,7 @@ class SessionViewModel: ObservableObject {
     /// Wake-word mode: true while what's said next will be sent without "Hey Mars"
     /// (after the wake word alone, a glasses button press, or a reply that asked a question).
     private var armed = false
+    private var micRetryPending = false
     private var armTimer: Timer?
     /// The last reply ended with a question, so a follow-up is expected.
     private var lastReplyAsked = false
@@ -403,6 +404,17 @@ class SessionViewModel: ObservableObject {
             errorMessage = nil
         } catch {
             errorMessage = "Mic: \(error.localizedDescription)"
+            print("[Session] Mic start failed: \(error.localizedDescription); retrying")
+            if !micRetryPending {
+                micRetryPending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    guard let self else { return }
+                    self.micRetryPending = false
+                    if self.isConnected && !self.speechManager.isListening && !self.speechManager.isSpeaking && !self.isProcessing {
+                        self.startListening()
+                    }
+                }
+            }
         }
     }
 
@@ -422,6 +434,17 @@ class SessionViewModel: ObservableObject {
                     print("[Session] Heard, not sent (no wake word): \"\(text.prefix(60))\"")
                     self.startListening()
                 }
+            }
+        }
+
+        speechManager.onRecognitionEnded = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isConnected, !self.isProcessing,
+                      !self.speechManager.isSpeaking,
+                      self.state == .standby || self.state == .listening else { return }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !self.speechManager.isListening, !self.speechManager.isSpeaking else { return }
+                self.startListening()
             }
         }
 

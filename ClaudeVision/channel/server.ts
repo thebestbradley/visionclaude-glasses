@@ -35,6 +35,11 @@ const STATE_DIR = join(homedir(), '.claude', 'channels', 'visionclaude')
 const INBOX_DIR = join(STATE_DIR, 'inbox')    // images from phone
 const OUTBOX_DIR = join(STATE_DIR, 'outbox')  // files from Claude
 const ENV_FILE = join(STATE_DIR, '.env')
+// Optional: folder where save_reference keeps labeled photos ("this is the floor lamp").
+// The tool only exists when this is set.
+const REFERENCE_DIR = process.env.VISIONCLAUDE_REFERENCE_DIR || ''
+let lastImagePath = ''
+let lastImageAt = 0
 
 // Load .env for ElevenLabs key
 try {
@@ -201,6 +206,17 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
         required: ['message_id', 'text'],
       },
     },
+    ...(REFERENCE_DIR ? [{
+      name: 'save_reference',
+      description: 'Save the most recent glasses/phone image as a labeled reference photo (e.g. what a lamp or room looks like). Returns the saved file name. Only works within 2 minutes of the image arriving.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          label: { type: 'string', description: 'What the photo shows, e.g. "Floor Lamp" or "Bedroom"' },
+        },
+        required: ['label'],
+      },
+    }] : []),
   ],
 }))
 
@@ -232,6 +248,20 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         return { content: [{ type: 'text', text: `sent ${id}${audioUrl ? ' (with audio)' : ''}` }] }
       }
 
+      case 'save_reference': {
+        if (!REFERENCE_DIR) throw new Error('reference photos are not enabled')
+        if (!lastImagePath || Date.now() - lastImageAt > 120_000) throw new Error('no recent image to save')
+        const slug = String(args.label ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'photo'
+        const day = new Date().toISOString().slice(0, 10)
+        mkdirSync(REFERENCE_DIR, { recursive: true })
+        let n = 1
+        let name = `${slug}-${day}-${n}.jpg`
+        while (existsSync(join(REFERENCE_DIR, name))) name = `${slug}-${day}-${++n}.jpg`
+        copyFileSync(lastImagePath, join(REFERENCE_DIR, name))
+        log(`🖼 saved reference ${name}`)
+        return { content: [{ type: 'text', text: `saved ${name} in ${REFERENCE_DIR}` }] }
+      }
+
       case 'edit_message': {
         broadcast({ type: 'reply', id: args.message_id as string, text: args.text as string })
         return { content: [{ type: 'text', text: 'ok' }] }
@@ -258,6 +288,7 @@ function deliver(
   source: 'iphone' | 'rayban',
   image?: { path: string; name: string }
 ): void {
+  if (image) { lastImagePath = image.path; lastImageAt = Date.now() }
   void mcp.notification({
     method: 'notifications/claude/channel',
     params: {

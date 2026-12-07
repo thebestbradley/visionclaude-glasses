@@ -37,9 +37,8 @@ class SessionViewModel: ObservableObject {
 
     // Frame sources
     // Remembered between launches so you don't have to reselect Meta Ray-Ban.
-    @Published var activeFrameSource: FrameSourceType = FrameSourceType(
-        rawValue: UserDefaults.standard.string(forKey: "activeFrameSource") ?? ""
-    ) ?? .iPhone {
+    // Glasses only: the iPhone-camera source was removed from the UI.
+    @Published var activeFrameSource: FrameSourceType = .rayBan {
         didSet {
             UserDefaults.standard.set(activeFrameSource.rawValue, forKey: "activeFrameSource")
             switchFrameSource()
@@ -495,9 +494,8 @@ class SessionViewModel: ObservableObject {
             }
         }
 
-        // Prepend mode system prompt as context
-        let modeContext = modeManager.activeMode.systemPrompt
-        let fullText = "[Mode: \(modeManager.activeMode.name)] \(modeContext)\n\nUser: \(text)"
+        // Vision modes were removed; the session's own instructions cover behavior.
+        let fullText = text
 
         // Grab latest frame
         var image: Data?
@@ -525,7 +523,7 @@ class SessionViewModel: ObservableObject {
                 // Small images or text-only: send via WebSocket
                 bridge.sendMessage(text: fullText, image: image, source: source)
             }
-            print("[Session] Sent to channel: \"\(text)\" with \(image != nil ? "image" : "no image") [mode: \(modeManager.activeMode.name)]")
+            print("[Session] Sent to channel: \"\(text)\" with \(image != nil ? "image" : "no image")")
             // Reply comes back via onReply callback — don't set isProcessing = false here
 
         } else {

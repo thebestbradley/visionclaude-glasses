@@ -31,12 +31,6 @@ struct SettingsView: View {
                 serverSection
                 homeAssistantSection
 
-                // -- Modes --
-                modesSection
-
-                // -- Camera Source --
-                cameraSection
-
                 // -- Meta Ray-Ban Glasses --
                 rayBanSection
 

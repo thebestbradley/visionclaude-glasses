@@ -65,10 +65,8 @@ struct ClaudeConfig: Codable {
         comps.host = cleanHost.isEmpty ? "127.0.0.1" : cleanHost
         comps.port = safePort
         comps.path = "/ws"
-        let token = trimmedToken
-        if !token.isEmpty {
-            comps.queryItems = [URLQueryItem(name: "token", value: token)]
-        }
+        // The token goes in the Authorization header (ClaudeBridge), not the URL,
+        // because iOS includes the URL in error messages and logs.
         return comps.url ?? URL(string: "ws://127.0.0.1:18790/ws")!
     }
 

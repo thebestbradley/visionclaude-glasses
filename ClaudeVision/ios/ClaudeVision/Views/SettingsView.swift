@@ -36,9 +36,6 @@ struct SettingsView: View {
 
                 // -- Voice & Speech --
                 voiceSection
-
-                // -- ElevenLabs --
-                elevenLabsSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Settings")
@@ -602,7 +599,7 @@ struct SettingsView: View {
                 settingIcon("speaker.wave.3.fill", color: .green)
                 Text("TTS Provider")
                 Spacer()
-                Text(config.elevenLabsAPIKey.isEmpty ? "Apple (Basic)" : "ElevenLabs")
+                Text(config.homeAssistantVoice.isEmpty ? "iPhone" : "Home Assistant")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)

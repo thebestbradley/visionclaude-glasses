@@ -24,6 +24,10 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published var hasActiveDevice: Bool = false
     @Published var registrationState: String = "unregistered"
     @Published var isRegistered: Bool = false
+    /// Glasses battery percent and charging, live from the SDK (nil until known).
+    @Published var batteryLevel: Int?
+    @Published var isCharging: Bool = false
+    private var batteryToken: (any AnyListenerToken)?
 
     // DAT SDK 1.x: DeviceSession -> Camera -> Stream
     private var deviceSession: DeviceSession?
@@ -140,7 +144,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                 self.hasActiveDevice = device != nil
                 self.glassesName = device != nil ? "Ray-Ban Meta" : "No Device"
                 print("[RayBan] Active device: \(device != nil)")
-                if let id = device { self.logDevice(id) }
+                if let id = device { self.logDevice(id); self.watchBattery(id) }
                 if device != nil && self.deviceSession == nil {
                     await self.waitForAudioToSettle()
                     if self.deviceSession == nil, self.deviceSelector === selector {
@@ -167,6 +171,19 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             try? await Task.sleep(for: .milliseconds(500))
         }
         print("[RayBan] Audio settled (glasses mic: \(audio.hasGlassesMic)) — starting session")
+    }
+
+    private func watchBattery(_ id: DeviceIdentifier) {
+        guard let d = Wearables.shared.deviceForIdentifier(id) else { return }
+        batteryLevel = d.batteryLevel
+        isCharging = d.chargingState == .charging
+        print("[RayBan] Battery: \(d.batteryLevel.map { "\($0)%" } ?? "unknown")\(isCharging ? " (charging)" : "")")
+        batteryToken = d.addDeviceStateListener { [weak self] state in
+            Task { @MainActor [weak self] in
+                self?.batteryLevel = state.batteryLevel
+                self?.isCharging = state.chargingState == .charging
+            }
+        }
     }
 
     private func logDevice(_ id: DeviceIdentifier) {

@@ -201,6 +201,16 @@ struct ContentView: View {
                 Image(systemName: viewModel.activeFrameSource.icon)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(frameSourceColor)
+
+                if let level = viewModel.glassesBattery {
+                    HStack(spacing: 3) {
+                        Image(systemName: batteryIcon(level: level, charging: viewModel.glassesCharging))
+                            .font(.system(size: 11, weight: .medium))
+                        Text("\(level)%")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                    }
+                    .foregroundStyle(level <= 20 && !viewModel.glassesCharging ? .red : .white)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -431,14 +441,21 @@ struct ContentView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
-        .background(
-            .ultraThinMaterial,
-            in: RoundedRectangle(cornerRadius: 28, style: .continuous)
-        )
         .padding(.horizontal, 12)
     }
 
     // MARK: - Helpers
+
+    private func batteryIcon(level: Int, charging: Bool) -> String {
+        if charging { return "battery.100percent.bolt" }
+        switch level {
+        case ..<13: return "battery.0percent"
+        case ..<38: return "battery.25percent"
+        case ..<63: return "battery.50percent"
+        case ..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
+    }
 
     @ViewBuilder
     private var stateIcon: some View {

@@ -46,6 +46,8 @@ class SessionViewModel: ObservableObject {
     }
     @Published var frameSourceStatus: FrameSourceStatus = .disconnected
     @Published var rayBanFrame: UIImage?
+    @Published var glassesBattery: Int?
+    @Published var glassesCharging = false
 
     // Mode system
     @Published var modeManager = ModeManager()
@@ -77,6 +79,9 @@ class SessionViewModel: ObservableObject {
         rayBanManager.$latestImage
             .receive(on: RunLoop.main)
             .assign(to: &$rayBanFrame)
+
+        rayBanManager.$batteryLevel.receive(on: RunLoop.main).assign(to: &$glassesBattery)
+        rayBanManager.$isCharging.receive(on: RunLoop.main).assign(to: &$glassesCharging)
 
         // Forward Ray-Ban connection status
         rayBanManager.$connectionStatus

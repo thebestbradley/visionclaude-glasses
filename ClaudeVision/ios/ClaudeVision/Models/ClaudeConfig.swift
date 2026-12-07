@@ -9,11 +9,17 @@ struct ClaudeConfig: Codable {
     var elevenLabsAPIKey: String = ""
     var elevenLabsVoiceId: String = "21m00Tcm4TlvDq8ikWAM" // Rachel (default)
     var channelToken: String = ""
+    /// Optional second address for the same Mac, used when the home host can't be
+    /// reached, e.g. the Mac's Tailscale IP (100.x.y.z) for use away from home.
+    var awayHost: String = ""
 
     /// Host with whitespace, any scheme, path, or ":port" stripped, so a pasted
     /// "http://192.168.1.20:18790/" can't crash URL building.
-    var cleanHost: String {
-        var h = gatewayHost.trimmingCharacters(in: .whitespacesAndNewlines)
+    var cleanHost: String { Self.clean(gatewayHost) }
+    var cleanAwayHost: String { Self.clean(awayHost) }
+
+    static func clean(_ raw: String) -> String {
+        var h = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let r = h.range(of: "://") { h = String(h[r.upperBound...]) }
         if let slash = h.firstIndex(of: "/") { h = String(h[..<slash]) }
         if h.filter({ $0 == ":" }).count == 1, let colon = h.firstIndex(of: ":") { h = String(h[..<colon]) }
@@ -22,9 +28,21 @@ struct ClaudeConfig: Codable {
 
     /// False when the host is blank or points at the phone itself (localhost),
     /// which can never reach the Mac.
-    var hostIsUsable: Bool {
+    static func isUsable(_ cleaned: String) -> Bool {
         let loopback: Set<String> = ["", "localhost", "127.0.0.1", "::1", "0.0.0.0"]
-        return !loopback.contains(cleanHost.lowercased())
+        return !loopback.contains(cleaned.lowercased())
+    }
+
+    var hostIsUsable: Bool { Self.isUsable(cleanHost) }
+    var awayHostIsUsable: Bool { Self.isUsable(cleanAwayHost) }
+    /// At least one of the two hosts can be tried.
+    var anyHostIsUsable: Bool { hostIsUsable || awayHostIsUsable }
+
+    /// Same settings, pointed at a different host.
+    func using(host: String) -> ClaudeConfig {
+        var c = self
+        c.gatewayHost = host
+        return c
     }
 
     var hostProblem: String {
@@ -74,5 +92,23 @@ struct ClaudeConfig: Codable {
             return ClaudeConfig()
         }
         return config
+    }
+}
+
+// Decoding in an extension keeps the memberwise/default initializers, and
+// decodeIfPresent lets settings saved by an older build (without newer keys) still load.
+extension ClaudeConfig {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        gatewayHost = try c.decodeIfPresent(String.self, forKey: .gatewayHost) ?? gatewayHost
+        gatewayPort = try c.decodeIfPresent(Int.self, forKey: .gatewayPort) ?? gatewayPort
+        videoFrameInterval = try c.decodeIfPresent(TimeInterval.self, forKey: .videoFrameInterval) ?? videoFrameInterval
+        videoJPEGQuality = try c.decodeIfPresent(Double.self, forKey: .videoJPEGQuality) ?? videoJPEGQuality
+        speechPauseThreshold = try c.decodeIfPresent(TimeInterval.self, forKey: .speechPauseThreshold) ?? speechPauseThreshold
+        elevenLabsAPIKey = try c.decodeIfPresent(String.self, forKey: .elevenLabsAPIKey) ?? elevenLabsAPIKey
+        elevenLabsVoiceId = try c.decodeIfPresent(String.self, forKey: .elevenLabsVoiceId) ?? elevenLabsVoiceId
+        channelToken = try c.decodeIfPresent(String.self, forKey: .channelToken) ?? channelToken
+        awayHost = try c.decodeIfPresent(String.self, forKey: .awayHost) ?? awayHost
     }
 }

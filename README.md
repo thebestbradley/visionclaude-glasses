@@ -26,6 +26,7 @@ This is a fixed and updated version of [VisionClaude](https://github.com/mrdulas
 - **No launch crash.** The original had the author's computer name hard-coded as the server and force-unwrapped it. The host now starts blank, and pasted values like `http://192.168.1.20:18790/` are cleaned up.
 - **Security fixes on the Mac server.** The channel token could be read by any device on your Wi-Fi by faking a `Host: localhost` header. That's fixed, the files endpoint now requires the token, and the iMessage endpoint sanitizes recipients.
 - **No one else's secrets or settings.** The original repo shipped the author's Claude Code permissions file and MCP config (including a live API key). None of that is here; your own settings live in files git ignores.
+- **Works away from home.** An optional Away Host (your Mac's Tailscale IP) is used automatically when the home address can't be reached, and the app reconnects when the phone moves between Wi-Fi and cellular.
 - **One setup script** that checks your tools, finds your Apple Team ID, generates the Xcode project, sets up Claude Code, and can install the app on your iPhone.
 
 ---
@@ -91,6 +92,21 @@ Now look at something and say *"What am I looking at?"*
 
 ---
 
+## Away from home
+
+The app can reach your Mac from anywhere through [Tailscale](https://tailscale.com), a free private network between your own devices. Nothing is opened to the internet.
+
+1. Install Tailscale on the Mac and the iPhone and sign in to the same account on both.
+2. On the Mac, run `tailscale ip -4` (or check the Tailscale menu) for its `100.x.y.z` address.
+3. In the app's **Settings**, put that address in **Away Host**. Keep **Host** as your Mac's home IP.
+4. Leave the Tailscale VPN switched on on the iPhone.
+
+Each time it connects, the app checks both addresses at once and uses Host if it answers, otherwise Away Host. When the phone switches between Wi-Fi and cellular it reconnects and checks again, so walking out the door doesn't need a settings change. **Test Connection** shows which one it used (`home` or `away`).
+
+The Mac has to be awake and running `./start.sh`. The script uses `caffeinate` so the Mac won't idle-sleep while it runs, but closing the lid still sleeps a MacBook unless it's on power with an external display.
+
+Use the IP, not the Tailscale `.ts.net` name: iOS blocks unencrypted connections to named hosts but allows them to IP addresses, and Tailscale encrypts the traffic anyway.
+
 ## Using it
 
 - **No button.** The app listens all the time. When you pause for about a second and a half, it sends what you said plus what the glasses see.
@@ -110,7 +126,7 @@ Apple only grants the Hotspot and Wi-Fi Info capabilities that Meta's SDK uses f
 
 ## Limitations
 
-- **Home only, as set up.** The iPhone must be on the same Wi-Fi as the Mac, and the Mac must be awake with `./start.sh` running. Using it elsewhere needs a private VPN back to your network (for example Tailscale). Don't expose port 18790 to the internet; the connection isn't encrypted.
+- **Your Mac has to be on.** It must be awake with `./start.sh` running. At home the iPhone needs to be on the same Wi-Fi; away from home it needs Tailscale (see [Away from home](#away-from-home)). Don't expose port 18790 to the internet with port forwarding; the connection itself isn't encrypted.
 - **The app has to be open on screen.** Video pauses when it's in the background.
 - **It's a developer setup** built on Meta's developer toolkit and Claude Code's development channels, not an App Store app.
 

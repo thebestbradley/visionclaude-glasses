@@ -195,7 +195,7 @@ class SessionViewModel: ObservableObject {
 
     func connect() async {
         errorMessage = nil
-        guard config.hostIsUsable else {
+        guard config.anyHostIsUsable else {
             errorMessage = config.hostProblem
             return
         }

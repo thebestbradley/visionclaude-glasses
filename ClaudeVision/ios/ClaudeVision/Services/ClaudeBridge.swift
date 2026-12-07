@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import Network
 
 /// Bridges the iOS app to either:
 /// - Channel mode (WebSocket → Claude Code session, uses ALL your MCP tools + skills)
@@ -23,20 +24,94 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
 
     private var webSocket: URLSessionWebSocketTask?
     private var urlSession: URLSession?
+    /// Settings as saved (home host + optional away host).
+    private var baseConfig: ClaudeConfig
+    /// Settings pointed at whichever host is in use right now.
     private var config: ClaudeConfig
+    /// "home" or "away", for the UI.
+    @Published var activeRoute: String = "home"
     private var conversationId: String?
     private var reconnectAttempts = 0
-    private let maxReconnectAttempts = 5
+    private let maxReconnectAttempts = 8
     private var isManualDisconnect = false
+    private var reconnectPending = false
+    private let pathMonitor = NWPathMonitor()
+    private var lastPathKind: String?
     private var pingTimer: Timer?
 
     init(config: ClaudeConfig) {
+        self.baseConfig = config
         self.config = config
         super.init()
+        startPathMonitor()
+    }
+
+    deinit { pathMonitor.cancel() }
+
+    /// Leaving home (Wi-Fi → cellular) or coming back makes the old address
+    /// wrong, so reconnect and let selectHost() pick home or away again.
+    private func startPathMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let kind: String
+            if path.status != .satisfied { kind = "none" }
+            else if path.usesInterfaceType(.wifi) { kind = "wifi" }
+            else if path.usesInterfaceType(.cellular) { kind = "cellular" }
+            else { kind = "other" }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let previous = self.lastPathKind
+                self.lastPathKind = kind
+                guard let previous, previous != kind, kind != "none",
+                      !self.isManualDisconnect, self.webSocket != nil else { return }
+                print("[Bridge] Network changed \(previous) → \(kind); reconnecting")
+                self.reconnectAttempts = 0
+                self.isConnected = false
+                self.openWebSocket()
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "visionclaude.path"))
     }
 
     func updateConfig(_ config: ClaudeConfig) {
+        self.baseConfig = config
         self.config = config
+    }
+
+    // MARK: - Home / away host selection
+
+    /// Quick reachability probe of the channel server's /health endpoint.
+    private static func probe(_ config: ClaudeConfig, timeout: TimeInterval = 2.5) async -> Bool {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout
+        cfg.waitsForConnectivity = false
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (_, response) = try await session.data(from: config.healthURL)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
+    /// Picks the host to use: home when it answers, otherwise the away host
+    /// (e.g. the Mac's Tailscale IP). Both are probed at the same time.
+    private func selectHost() async -> ClaudeConfig {
+        let base = baseConfig
+        guard base.awayHostIsUsable else { return base }
+        guard base.hostIsUsable else {
+            await MainActor.run { self.activeRoute = "away" }
+            return base.using(host: base.cleanAwayHost)
+        }
+        let away = base.using(host: base.cleanAwayHost)
+        async let homeOK = Self.probe(base)
+        async let awayOK = Self.probe(away)
+        let (h, a) = await (homeOK, awayOK)
+        let useAway = !h && a
+        print("[Bridge] Host probe: home=\(h) away=\(a) → \(useAway ? "away" : "home")")
+        await MainActor.run { self.activeRoute = useAway ? "away" : "home" }
+        return useAway ? away : base
     }
 
     // MARK: - Channel Mode (WebSocket)
@@ -44,7 +119,28 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     func connectWebSocket() {
         isManualDisconnect = false
         reconnectAttempts = 0
+        openWebSocket()
+    }
 
+    /// Chooses home/away, then opens the socket. Used for first connect and reconnects.
+    private func openWebSocket() {
+        guard baseConfig.anyHostIsUsable else {
+            print("[Bridge] Not connecting: host not set to the Mac")
+            onStatus?("host_not_set")
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let chosen = await self.selectHost()
+            guard !self.isManualDisconnect else { return }
+            self.config = chosen
+            self.openWebSocket(to: chosen)
+        }
+    }
+
+    private func openWebSocket(to config: ClaudeConfig) {
+        webSocket?.cancel(with: .goingAway, reason: nil)
+        urlSession?.invalidateAndCancel()
         guard config.hostIsUsable else {
             print("[Bridge] Not connecting: host not set to the Mac")
             onStatus?("host_not_set")
@@ -62,7 +158,7 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         let task = session.webSocketTask(with: request)
         self.webSocket = task
         task.resume()
-        receiveMessage()
+        receiveMessage(on: task)
     }
 
     func disconnect() {
@@ -75,8 +171,8 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         onDisconnect?()
     }
 
-    private func receiveMessage() {
-        webSocket?.receive { [weak self] result in
+    private func receiveMessage(on task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let message):
@@ -90,10 +186,11 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
                 @unknown default:
                     break
                 }
-                self.receiveMessage() // Keep listening
+                self.receiveMessage(on: task) // Keep listening
             case .failure(let error):
                 print("[Bridge] WebSocket receive error: \(error)")
                 DispatchQueue.main.async {
+                    guard task === self.webSocket else { return }  // an old socket we replaced
                     self.isConnected = false
                     self.attemptReconnect()
                 }
@@ -241,7 +338,7 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     }
 
     func checkHealth() async throws -> HealthResponse {
-        let url = config.healthURL
+        let url = await selectHost().healthURL
         let (data, _) = try await URLSession.shared.data(from: url)
         return try JSONDecoder().decode(HealthResponse.self, from: data)
     }
@@ -249,6 +346,7 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     // MARK: - Reconnection
 
     private func attemptReconnect() {
+        guard !reconnectPending else { return }  // receive failure and close both report the same drop
         guard !isManualDisconnect, reconnectAttempts < maxReconnectAttempts else {
             print("[Bridge] Giving up reconnection after \(reconnectAttempts) attempts")
             return
@@ -256,17 +354,26 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         reconnectAttempts += 1
         let delay = min(Double(reconnectAttempts) * 2.0, 10.0)
         print("[Bridge] Reconnecting in \(delay)s (attempt \(reconnectAttempts))")
+        reconnectPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.connectWebSocket()
+            guard let self else { return }
+            self.reconnectPending = false
+            guard !self.isManualDisconnect else { return }
+            self.openWebSocket()  // re-picks home/away, so moving between networks recovers
         }
     }
 
     private func startPingTimer() {
         pingTimer?.invalidate()
         pingTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            self?.webSocket?.sendPing { error in
-                if let error {
-                    print("[Bridge] Ping failed: \(error)")
+            guard let task = self?.webSocket else { return }
+            task.sendPing { error in
+                guard let error else { return }
+                print("[Bridge] Ping failed: \(error)")
+                DispatchQueue.main.async {
+                    guard let self, task === self.webSocket else { return }
+                    self.isConnected = false
+                    self.attemptReconnect()
                 }
             }
         }
@@ -281,8 +388,9 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         print("[Bridge] WebSocket closed: \(closeCode)")
         DispatchQueue.main.async { [weak self] in
-            self?.isConnected = false
-            self?.attemptReconnect()
+            guard let self, webSocketTask === self.webSocket else { return }
+            self.isConnected = false
+            self.attemptReconnect()
         }
     }
 

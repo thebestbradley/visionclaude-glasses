@@ -147,6 +147,11 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     private var sessionAttempts = 0
 
+    /// True when the app was built with VC_WIFI_STREAMING = YES (Config/Local.xcconfig). Xcode writes the
+    /// value into Info.plist (VCWiFiStreaming) along with the `_bonjour._tcp` service Meta's SDK needs.
+    static let usesWiFiStreaming: Bool =
+        (Bundle.main.object(forInfoDictionaryKey: "VCWiFiStreaming") as? String)?.uppercased() == "YES"
+
     /// Meta: "the HFP route must be settled before the stream starts."
     /// Wait until the glasses mic is the input and the route has been quiet for 2s (max ~8s).
     private func waitForAudioToSettle() async {
@@ -249,9 +254,13 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             return
         }
 
-        // Bluetooth Classic transport (no Wi-Fi entitlement on a personal team):
-        // 504x896 @ 15fps keeps within BT bandwidth; Claude only samples ~1 fps.
-        let config = StreamConfiguration(videoCodec: .raw, resolution: .medium, frameRate: 15)
+        // Wi-Fi build (paid Apple team, VC_WIFI_STREAMING = YES): full 720x1280 @ 30fps, so Claude can
+        // read small text. Bluetooth Classic (free Apple ID): 504x896 @ 15fps to fit the bandwidth.
+        // Either way the SDK lowers quality on its own if the link can't keep up.
+        let config = Self.usesWiFiStreaming
+            ? StreamConfiguration(videoCodec: .raw, resolution: .high, frameRate: 30)
+            : StreamConfiguration(videoCodec: .raw, resolution: .medium, frameRate: 15)
+        print("[RayBan] Requesting \(Self.usesWiFiStreaming ? "720x1280 @ 30fps (Wi-Fi build)" : "504x896 @ 15fps (Bluetooth build)")")
         do {
             guard let newCamera = try session.addCamera(config: config) else {
                 connectionStatus = .error("Couldn't create the glasses camera. Try again.")

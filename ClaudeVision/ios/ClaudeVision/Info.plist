@@ -65,6 +65,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
+		<string>$(VC_WIFI_BONJOUR_SERVICE)</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>VisionClaude needs camera access to capture frames for Claude's visual analysis.</string>
@@ -91,5 +92,7 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>VCWiFiStreaming</key>
+	<string>$(VC_WIFI_STREAMING)</string>
 </dict>
 </plist>

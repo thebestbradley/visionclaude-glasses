@@ -12,3 +12,9 @@ CODE_SIGN_ENTITLEMENTS = ClaudeVision/ClaudeVision.entitlements
 CODE_SIGN_STYLE = Automatic
 
 #include? "Local.xcconfig"
+
+// Derived from VC_WIFI_STREAMING (after Local.xcconfig, so your choice wins). Info.plist lists this
+// Bonjour service: "_bonjour._tcp" turns on Meta's Wi-Fi video; the duplicate "_http._tcp" is a no-op.
+VC_BONJOUR_YES = _bonjour._tcp
+VC_BONJOUR_NO = _http._tcp
+VC_WIFI_BONJOUR_SERVICE = $(VC_BONJOUR_$(VC_WIFI_STREAMING))

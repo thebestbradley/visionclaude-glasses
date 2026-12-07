@@ -19,7 +19,7 @@ This is a fixed and updated version of [VisionClaude](https://github.com/mrdulas
 
 - **Works with Meta's current glasses SDK (Wearables Device Access Toolkit 1.1).** The original targeted pre-1.0 versions whose camera API has since been renamed and restructured.
 - **Developer Mode works without registering an app with Meta.** Uses Meta's documented development setup (`MetaAppID` = `0`), so you can test on your own glasses without the Wearables Developer Center.
-- **Works with a free Apple ID.** Video streams over Bluetooth Classic, so no paid Apple Developer account is needed. A paid account can switch on Wi-Fi video with one setting.
+- **Works with a free Apple ID.** Video streams over Bluetooth Classic, so no paid Apple Developer account is needed. A paid account can switch on Wi-Fi video with one setting, at the glasses' full 720×1280 resolution.
 - **No more "Device unavailable" loop.** The app kept reconfiguring the Bluetooth audio while the glasses session started, which made the glasses refuse to connect. Audio is now set up once and allowed to settle first, as Meta's docs require.
 - **No race on startup.** The session waits until the SDK has actually found your glasses (the original failed with `noEligibleDevice`).
 - **Automatic retries,** clear error messages (firmware update needed, power-cycle the glasses), and the camera source is remembered between launches.
@@ -102,7 +102,7 @@ Now look at something and say *"What am I looking at?"*
 
 | | Free Apple ID (Personal Team) | Paid Apple Developer Program ($99/yr) |
 |---|---|---|
-| Glasses video | Bluetooth Classic, 504×896 at 15 fps (plenty: Claude samples about 1 frame per second) | Wi-Fi (higher quality) |
+| Glasses video | Bluetooth Classic, 504×896 at 15 fps (plenty: Claude samples about 1 frame per second) | Wi-Fi, full 720×1280 at 30 fps (sharper for reading small text) |
 | App keeps working for | **7 days**, then re-run `./setup.sh` with the iPhone plugged in (about a minute, settings are kept) | 1 year |
 | Setup | Default | Answer "yes" to the paid-account question in `./setup.sh` |
 

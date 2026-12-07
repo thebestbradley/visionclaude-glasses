@@ -25,7 +25,7 @@ Meta glasses ──BT Classic or Wi-Fi──▶ iPhone app ──WebSocket (LAN)
 
 ## Transport choice
 
-Meta's SDK uses Wi-Fi for camera streaming only when the app has the Hotspot Configuration + Wi-Fi Info entitlements **and** declares `_bonjour._tcp` in `NSBonjourServices`. Free Apple IDs can't get those entitlements, so by default the app leaves them out and the SDK streams over Bluetooth Classic (`com.meta.ar.wearable` external accessory). `VC_WIFI_STREAMING = YES` in `Config/Local.xcconfig` switches the entitlements file and adds the Bonjour entry in a post-build step.
+Meta's SDK uses Wi-Fi for camera streaming only when the app has the Hotspot Configuration + Wi-Fi Info entitlements **and** declares `_bonjour._tcp` in `NSBonjourServices`. Free Apple IDs can't get those entitlements, so by default the app leaves them out and the SDK streams over Bluetooth Classic (`com.meta.ar.wearable` external accessory). `VC_WIFI_STREAMING = YES` in `Config/Local.xcconfig` switches the entitlements file. `Base.xcconfig` turns it into `VC_WIFI_BONJOUR_SERVICE` (`_bonjour._tcp`, or a harmless duplicate `_http._tcp`), which Xcode writes into Info.plist's `NSBonjourServices` along with `VCWiFiStreaming`. This happens while Xcode processes the Info.plist, not in a script, so it can't be overwritten. At runtime `RayBanManager.usesWiFiStreaming` reads `VCWiFiStreaming`: Wi-Fi builds request 720×1280 at 30 fps, Bluetooth builds 504×896 at 15 fps. The SDK lowers resolution, then frame rate, on its own if the link can't keep up.
 
 ## Configuration
 

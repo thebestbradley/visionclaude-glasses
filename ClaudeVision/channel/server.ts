@@ -28,6 +28,9 @@ import type { ServerWebSocket } from 'bun'
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const PORT = Number(process.env.VISIONCLAUDE_PORT ?? 18790)
+// Address to listen on. Default: all interfaces (LAN). On an always-on server,
+// set it to the machine's Tailscale IP so only your tailnet can reach it.
+const BIND_HOST = process.env.VISIONCLAUDE_HOST || '0.0.0.0'
 const STATE_DIR = join(homedir(), '.claude', 'channels', 'visionclaude')
 const INBOX_DIR = join(STATE_DIR, 'inbox')    // images from phone
 const OUTBOX_DIR = join(STATE_DIR, 'outbox')  // files from Claude
@@ -284,7 +287,7 @@ function mime(ext: string) {
 
 Bun.serve({
   port: PORT,
-  hostname: '0.0.0.0',  // allow LAN connections from phone
+  hostname: BIND_HOST,
   async fetch(req, server) {
     const url = new URL(req.url)
 
@@ -522,7 +525,7 @@ Bun.serve({
   },
 })
 
-log(`🚀 VisionClaude channel running on http://0.0.0.0:${PORT}`)
+log(`🚀 VisionClaude channel running on http://${BIND_HOST}:${PORT}`)
 log(`   WebSocket: ws://localhost:${PORT}/ws`)
 log(`   Health:    http://localhost:${PORT}/health`)
 log(`   Upload:    POST http://localhost:${PORT}/upload`)

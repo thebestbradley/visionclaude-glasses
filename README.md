@@ -107,6 +107,33 @@ The Mac has to be awake and running `./start.sh`. The script uses `caffeinate` s
 
 Use the `.ts.net` name, not the `100.x.y.z` address: iOS only allows unencrypted connections to home-network addresses, so it blocks the `100.x` address. The app makes an exception for `*.ts.net` names only, since Tailscale already encrypts that traffic with WireGuard.
 
+## Home Assistant (optional)
+
+Control your home from the glasses, quickly:
+
+- **Plain commands** ("turn off the desk lamp", "is the front door closed?") go straight from the phone to Home Assistant's built-in Assist matcher and happen in under a second. Claude isn't involved, so this works even if the Claude session is down.
+- **Anything it doesn't recognize** ("turn off that lamp") goes to Claude with what the glasses see. Give Claude Home Assistant's tools and it can work out which device you mean.
+
+Setup:
+
+1. In Home Assistant: your profile → Security → **Long-lived access tokens** → Create. Make sure the devices you want are exposed under Settings → Voice assistants → Expose.
+2. In the app's Settings → **Home Assistant**: enter its address (e.g. `homeassistant.local:8123`, or its Tailscale `.ts.net` name for use away from home) and paste the token. It's kept in the iPhone's Keychain. Tap **Test Home Assistant**.
+3. Optional, for "that lamp": add Home Assistant's **Model Context Protocol Server** integration, then give the Claude session the tools by adding this to `session/.mcp.json` and starting Claude with `HA_TOKEN` set:
+
+```json
+"homeassistant": {
+  "type": "http",
+  "url": "http://homeassistant.local:8123/api/mcp",
+  "headers": { "Authorization": "Bearer ${HA_TOKEN}" }
+}
+```
+
+   and allow `mcp__homeassistant` in `session/.claude/settings.local.json`. It can only reach entities exposed to Assist.
+
+## Running it on an always-on server
+
+The channel server and Claude Code session don't have to run on a Mac. Any always-on Linux machine with Claude Code and Bun works, so the glasses keep working with your laptop closed. Set `VISIONCLAUDE_HOST` to the server's Tailscale IP so it only listens on your tailnet, and `VISIONCLAUDE_NO_BROWSER=1`. Run `claude --dangerously-load-development-channels server:visionclaude` from the session folder inside tmux (it needs a terminal), under a service manager that restarts it. In the app, use the server's Tailscale name as the host.
+
 ## Using it
 
 - **No button.** The app listens all the time. When you pause for about a second and a half, it sends what you said plus what the glasses see.

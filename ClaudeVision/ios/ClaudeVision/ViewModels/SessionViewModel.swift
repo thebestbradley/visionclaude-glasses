@@ -341,6 +341,20 @@ class SessionViewModel: ObservableObject {
         state = .thinking
         errorMessage = nil
 
+        // Fast path: plain home commands go straight to Home Assistant.
+        if config.homeAssistantFirst, let haURL = config.homeAssistantBaseURL {
+            let token = HomeAssistantToken.load()
+            if !token.isEmpty,
+               let result = await HomeAssistantClient(baseURL: haURL, token: token).handle(text) {
+                transcript.append(TranscriptMessage(role: .assistant, text: result.speech))
+                state = .speaking
+                speechManager.speak(result.speech)
+                observeSpeechCompletion()
+                isProcessing = false
+                return
+            }
+        }
+
         // Prepend mode system prompt as context
         let modeContext = modeManager.activeMode.systemPrompt
         let fullText = "[Mode: \(modeManager.activeMode.name)] \(modeContext)\n\nUser: \(text)"

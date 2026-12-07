@@ -12,6 +12,11 @@ struct ClaudeConfig: Codable {
     /// Optional second address for the same Mac, used when the home host can't be
     /// reached, e.g. the Mac's Tailscale name (my-mac.tailnet.ts.net) for use away from home.
     var awayHost: String = ""
+    /// Home Assistant address, e.g. http://homeassistant.local:8123 or your
+    /// server's Tailscale name. Blank = off. The token is in the Keychain.
+    var homeAssistantURL: String = ""
+    /// Try Home Assistant's own command matching before Claude.
+    var homeAssistantFirst: Bool = true
 
     /// Host with whitespace, any scheme, path, or ":port" stripped, so a pasted
     /// "http://192.168.1.20:18790/" can't crash URL building.
@@ -49,6 +54,18 @@ struct ClaudeConfig: Codable {
         cleanHost.isEmpty
             ? "Enter your Mac's IP address in Settings → Host (it's shown on the dashboard at http://localhost:18790 on your Mac)."
             : "\"\(cleanHost)\" is this iPhone, not your Mac. Enter your Mac's IP address in Settings → Host (shown on the dashboard)."
+    }
+
+    /// Normalized Home Assistant base URL (adds http:// and :8123 when missing).
+    var homeAssistantBaseURL: URL? {
+        var raw = homeAssistantURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        if !raw.contains("://") { raw = "http://" + raw }
+        while raw.hasSuffix("/") { raw.removeLast() }
+        guard var comps = URLComponents(string: raw), let host = comps.host, !host.isEmpty else { return nil }
+        if comps.port == nil && comps.scheme == "http" { comps.port = 8123 }
+        comps.path = ""
+        return comps.url
     }
 
     var trimmedToken: String { channelToken.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -108,5 +125,7 @@ extension ClaudeConfig {
         elevenLabsVoiceId = try c.decodeIfPresent(String.self, forKey: .elevenLabsVoiceId) ?? elevenLabsVoiceId
         channelToken = try c.decodeIfPresent(String.self, forKey: .channelToken) ?? channelToken
         awayHost = try c.decodeIfPresent(String.self, forKey: .awayHost) ?? awayHost
+        homeAssistantURL = try c.decodeIfPresent(String.self, forKey: .homeAssistantURL) ?? homeAssistantURL
+        homeAssistantFirst = try c.decodeIfPresent(Bool.self, forKey: .homeAssistantFirst) ?? homeAssistantFirst
     }
 }

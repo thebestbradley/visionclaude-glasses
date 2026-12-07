@@ -1,0 +1,104 @@
+import Foundation
+import Security
+
+/// Fast path for plain home commands ("turn off donut lamp").
+///
+/// Each sentence first goes to Home Assistant's built-in Assist agent, which
+/// matches commands against device names locally in well under a second. If it
+/// recognizes and handles the sentence, that's the answer. If it doesn't
+/// (no match, unknown device, error, timeout), the caller sends the sentence to
+/// Claude instead, with the glasses image, so "turn off that lamp" still works.
+struct HomeAssistantClient {
+    struct Result {
+        let speech: String
+    }
+
+    let baseURL: URL
+    let token: String
+    var timeout: TimeInterval = 2.5
+
+    /// Returns the spoken reply when Home Assistant handled the sentence,
+    /// or nil when Claude should take it.
+    func handle(_ text: String) async -> Result? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/conversation/process"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "text": text,
+            "language": "en",
+            // The built-in agent only: local intent matching, no LLM, so it's fast
+            // and says "no match" instead of guessing.
+            "agent_id": "conversation.home_assistant",
+        ]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout
+        cfg.waitsForConnectivity = false
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+
+        let started = Date()
+        do {
+            let (data, response) = try await session.data(for: request)
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                print("[HA] HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0) in \(ms) ms → Claude")
+                return nil
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let resp = json["response"] as? [String: Any],
+                  let type = resp["response_type"] as? String else { return nil }
+            let speech = ((resp["speech"] as? [String: Any])?["plain"] as? [String: Any])?["speech"] as? String ?? ""
+            if type == "action_done" || type == "query_answer" {
+                print("[HA] \(type) in \(ms) ms")
+                return Result(speech: speech.isEmpty ? "Done." : speech)
+            }
+            let code = (resp["data"] as? [String: Any])?["code"] as? String ?? type
+            print("[HA] not handled (\(code)) in \(ms) ms → Claude")
+            return nil
+        } catch {
+            let ns = error as NSError
+            print("[HA] \(ns.domain) \(ns.code) after \(Int(Date().timeIntervalSince(started) * 1000)) ms → Claude")
+            return nil
+        }
+    }
+}
+
+/// The Home Assistant token lives in the iOS Keychain, not in UserDefaults.
+enum HomeAssistantToken {
+    private static let service = "visionclaude.homeassistant"
+    private static let account = "token"
+
+    static func load() -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    static func save(_ token: String) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(base as CFDictionary)
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var add = base
+        add[kSecValueData as String] = Data(trimmed.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}

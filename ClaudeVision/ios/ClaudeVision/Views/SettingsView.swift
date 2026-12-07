@@ -14,6 +14,8 @@ struct SettingsView: View {
     @State private var isTesting = false
     @State private var showRayBanInstructions = false
     @State private var showAddCustomMode = false
+    @State private var haToken: String = HomeAssistantToken.load()
+    @State private var haTestResult: String?
 
     // Anthropic brand accent
     private let accentColor = Color(red: 232/255, green: 123/255, blue: 53/255)
@@ -26,6 +28,7 @@ struct SettingsView: View {
 
                 // -- Server Settings --
                 serverSection
+                homeAssistantSection
 
                 // -- Modes --
                 modesSection
@@ -192,6 +195,81 @@ struct SettingsView: View {
                 .font(.subheadline.weight(.semibold))
         } footer: {
             Text("Host is your Mac's address at home. Away Host is optional: put your Mac's Tailscale name (your-mac.your-tailnet.ts.net) there and the app switches to it automatically when the home address can't be reached. Tailscale must be on for both the Mac and the iPhone.")
+        }
+    }
+
+    // MARK: - Home Assistant
+
+    private var homeAssistantSection: some View {
+        Section {
+            HStack(spacing: 14) {
+                settingIcon("house.fill", color: .orange)
+                Text("Address")
+                Spacer()
+                TextField("server.tailnet.ts.net:8123", text: $config.homeAssistantURL)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 14) {
+                settingIcon("key.fill", color: .orange)
+                Text("Access Token")
+                Spacer()
+                SecureField("long-lived token", text: $haToken)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onChange(of: haToken) { _, newValue in HomeAssistantToken.save(newValue) }
+            }
+
+            Toggle(isOn: $config.homeAssistantFirst) {
+                HStack(spacing: 14) {
+                    settingIcon("bolt.fill", color: .orange)
+                    Text("Try Home Assistant first")
+                }
+            }
+
+            Button {
+                testHomeAssistant()
+            } label: {
+                HStack(spacing: 14) {
+                    settingIcon("checkmark.seal.fill", color: .orange)
+                    Text("Test Home Assistant").foregroundStyle(.primary)
+                    Spacer()
+                    if let r = haTestResult {
+                        Text(r).font(.caption).foregroundStyle(r.hasPrefix("OK") ? .green : .red)
+                    }
+                }
+            }
+        } header: {
+            Label("Home Assistant", systemImage: "house")
+                .textCase(nil)
+                .font(.subheadline.weight(.semibold))
+        } footer: {
+            Text("Plain commands like \"turn off the desk lamp\" go straight to Home Assistant and happen in under a second. Anything it doesn't recognize, like \"turn off that lamp\", goes to Claude with what your glasses see. Only devices exposed to Assist can be controlled. The token is stored in the iPhone's Keychain.")
+        }
+    }
+
+    private func testHomeAssistant() {
+        haTestResult = "…"
+        Task {
+            guard let base = config.homeAssistantBaseURL, !haToken.isEmpty else {
+                haTestResult = "Add address and token"
+                return
+            }
+            var req = URLRequest(url: base.appendingPathComponent("api/"))
+            req.timeoutInterval = 5
+            req.setValue("Bearer \(haToken.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+            do {
+                let (_, resp) = try await URLSession.shared.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                haTestResult = code == 200 ? "OK" : (code == 401 ? "Token rejected" : "HTTP \(code)")
+            } catch {
+                haTestResult = "Can't reach it"
+            }
         }
     }
 

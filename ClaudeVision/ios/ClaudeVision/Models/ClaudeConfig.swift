@@ -20,6 +20,11 @@ struct ClaudeConfig: Codable {
     /// Home Assistant speech engine to speak replies with (e.g. a Fish Audio
     /// voice, "tts.my_voice"). Blank = ElevenLabs if set, else the iPhone voice.
     var homeAssistantVoice: String = ""
+    /// "always": every sentence is sent. "wake": only sentences starting with
+    /// "Hey Mars" (or the wake word), right after a glasses button press, or as
+    /// a quick follow-up to a reply.
+    var listenMode: String = "always"
+    var wakeWord: String = "Mars"
 
     /// Host with whitespace, any scheme, path, or ":port" stripped, so a pasted
     /// "http://192.168.1.20:18790/" can't crash URL building.
@@ -131,5 +136,7 @@ extension ClaudeConfig {
         homeAssistantURL = try c.decodeIfPresent(String.self, forKey: .homeAssistantURL) ?? homeAssistantURL
         homeAssistantFirst = try c.decodeIfPresent(Bool.self, forKey: .homeAssistantFirst) ?? homeAssistantFirst
         homeAssistantVoice = try c.decodeIfPresent(String.self, forKey: .homeAssistantVoice) ?? homeAssistantVoice
+        listenMode = try c.decodeIfPresent(String.self, forKey: .listenMode) ?? listenMode
+        wakeWord = try c.decodeIfPresent(String.self, forKey: .wakeWord) ?? wakeWord
     }
 }

@@ -114,7 +114,7 @@ class SessionViewModel: ObservableObject {
                     self.speechManager.playRemoteAudio(url: url) { [weak self] in
                         Task { @MainActor in
                             guard let self, self.isConnected, self.state == .speaking else { return }
-                            self.startListening()
+                            self.startListening(followUp: true)
                         }
                     }
                 } else {
@@ -292,6 +292,61 @@ class SessionViewModel: ObservableObject {
         }
     }
 
+    /// Wake-word mode: sentences are only sent until this time without "Hey Mars".
+    private var armedUntil: Date = .distantPast
+    private static let followUpWindow: TimeInterval = 8
+    private static let buttonWindow: TimeInterval = 12
+
+    func startListening(followUp: Bool) {
+        if followUp { armedUntil = Date().addingTimeInterval(Self.followUpWindow) }
+        startListening()
+    }
+
+    /// Glasses button / touchpad: start listening now, fresh, and send whatever
+    /// is said next (until a pause), no wake word needed.
+    func talkPressed(_ source: String) {
+        guard isConnected else { return }
+        print("[Session] Talk pressed (\(source))")
+        armedUntil = Date().addingTimeInterval(Self.buttonWindow)
+        if speechManager.isSpeaking { speechManager.stopSpeaking() }
+        speechManager.playEarcon()
+        startListening()
+    }
+
+    /// Returns the text to send, or nil to ignore it and keep listening.
+    private func gate(_ text: String) -> String? {
+        let stripped = Self.stripWakeWord(text, word: config.wakeWord)
+        if config.listenMode != "wake" { return stripped ?? text }
+        if let rest = stripped {
+            if rest.isEmpty {
+                // Just "Hey Mars": listen for the actual request.
+                armedUntil = Date().addingTimeInterval(Self.buttonWindow)
+                speechManager.playEarcon()
+                return nil
+            }
+            return rest
+        }
+        return Date() < armedUntil ? text : nil
+    }
+
+    /// "Hey Mars, turn off the lamp" -> "turn off the lamp"; "Hey Mars" -> "";
+    /// no wake word at the start -> nil. Accepts common mishearings of "Mars".
+    static func stripWakeWord(_ text: String, word: String) -> String? {
+        let w = word.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !w.isEmpty else { return nil }
+        var variants = [String]()
+        // Longest first, so "Mark's" isn't cut short at "Mark".
+        if w == "mars" { variants += ["mars's", "mark's", "mar's", "mars'", "marks", "mark"] }
+        variants.append(NSRegularExpression.escapedPattern(for: w))
+        let pattern = "^\\W*(?:(?:hey|hi|hay|okay|ok|yo)[\\s,]+)?(?:" + variants.joined(separator: "|") + ")\\b[\\s,.!?:;-]*"
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        var rest = ns.substring(from: m.range.upperBound).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let first = rest.first { rest = first.uppercased() + rest.dropFirst() }
+        return rest
+    }
+
     func startListening() {
         if speechManager.isSpeaking {
             speechManager.stopSpeaking()
@@ -312,8 +367,19 @@ class SessionViewModel: ObservableObject {
 
         speechManager.onSpeechPause = { [weak self] text in
             Task { @MainActor in
-                await self?.handleUserSpeech(text)
+                guard let self else { return }
+                if let send = self.gate(text) {
+                    self.armedUntil = .distantPast
+                    await self.handleUserSpeech(send)
+                } else {
+                    print("[Session] Ignored (no wake word): \"\(text.prefix(40))\"")
+                    self.startListening()
+                }
             }
+        }
+
+        rayBanManager.onTalkPressed = { [weak self] source in
+            Task { @MainActor in self?.talkPressed(source) }
         }
 
         speechManager.setPauseThreshold(config.speechPauseThreshold)
@@ -419,7 +485,7 @@ class SessionViewModel: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self, self.isConnected, self.state == .speaking else { return }
-                self.startListening()
+                self.startListening(followUp: true)
             }
             .store(in: &cancellables)
     }

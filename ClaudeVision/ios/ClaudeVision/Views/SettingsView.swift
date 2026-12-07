@@ -571,6 +571,26 @@ struct SettingsView: View {
 
     private var voiceSection: some View {
         Section {
+            HStack(spacing: 14) {
+                settingIcon("ear", color: .green)
+                Picker("Listen", selection: $config.listenMode) {
+                    Text("Always").tag("always")
+                    Text("Wake word or button").tag("wake")
+                }
+            }
+
+            if config.listenMode == "wake" {
+                HStack(spacing: 14) {
+                    settingIcon("text.bubble", color: .green)
+                    Text("Wake Word")
+                    Spacer()
+                    TextField("Mars", text: $config.wakeWord)
+                        .multilineTextAlignment(.trailing)
+                        .autocorrectionDisabled()
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 14) {
                     settingIcon("waveform", color: .green)
@@ -600,7 +620,9 @@ struct SettingsView: View {
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
         } footer: {
-            Text("Controls how long VisionClaude waits after you stop speaking before sending your message. Lower values feel snappier.")
+            Text(config.listenMode == "wake"
+                 ? "Only sends what you say after \"Hey \(config.wakeWord)\", after a press of the glasses' capture button or a tap on the touchpad (you'll hear a short tone), or as a quick reply within a few seconds of an answer. It stops listening when you pause."
+                 : "Sends everything you say after a pause. A press of the glasses' capture button or a tap on the touchpad cuts in and starts a fresh request. Pause Threshold sets how long it waits after you stop speaking.")
         }
     }
 

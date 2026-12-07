@@ -308,6 +308,30 @@ class SpeechManager: NSObject, ObservableObject {
         }
     }
 
+    /// Short two-note tone: "I'm listening".
+    private var earconPlayer: AVAudioPlayer?
+    func playEarcon() {
+        let rate = 16000, dur = 0.09
+        var pcm = [Int16]()
+        for f in [660.0, 990.0] {
+            let n = Int(Double(rate) * dur)
+            for i in 0..<n {
+                let env = min(1, Double(min(i, n - i)) / 160)
+                pcm.append(Int16(sin(2 * .pi * f * Double(i) / Double(rate)) * 9000 * env))
+            }
+        }
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        d.append(contentsOf: Array("RIFF".utf8)); u32(UInt32(36 + pcm.count * 2)); d.append(contentsOf: Array("WAVEfmt ".utf8))
+        u32(16); u16(1); u16(1); u32(UInt32(rate)); u32(UInt32(rate * 2)); u16(2); u16(16)
+        d.append(contentsOf: Array("data".utf8)); u32(UInt32(pcm.count * 2))
+        pcm.withUnsafeBytes { d.append(contentsOf: $0) }
+        earconPlayer = try? AVAudioPlayer(data: d)
+        earconPlayer?.volume = 0.6
+        earconPlayer?.play()
+    }
+
     func stopSpeaking() {
         stopStream()
         AudioDataPlayer.shared.stop()

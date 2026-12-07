@@ -3,6 +3,7 @@ import Combine
 import UIKit
 import MWDATCore
 import MWDATCamera
+import MWDATInputs
 
 @MainActor
 class RayBanManager: NSObject, ObservableObject, FrameSource {
@@ -27,6 +28,11 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     // DAT SDK 1.x: DeviceSession -> Camera -> Stream
     private var deviceSession: DeviceSession?
     private var camera: Camera?
+    private var inputs: Inputs?
+    private var inputsTask: Task<Void, Never>?
+    /// Called on the main actor when a glasses button or touchpad press should
+    /// start listening (capture button press, touchpad tap, action button).
+    var onTalkPressed: ((String) -> Void)?
     private var deviceSelector: AutoDeviceSelector?
     private let sessionTokens = ListenerTokenBag()
     private let streamTokens = ListenerTokenBag()
@@ -318,13 +324,51 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
             print("[RayBan] Starting camera stream...")
             stream.start()
+            startInputs(session)
         } catch {
             print("[RayBan] addCamera failed: \(error)")
             connectionStatus = .error(error.localizedDescription)
         }
     }
 
+    /// Experimental in DAT 1.1: button and touchpad events from the glasses.
+    private func startInputs(_ session: DeviceSession) {
+        guard inputs == nil else { return }
+        do {
+            let config = InputsConfiguration(sources: [.captouch, .captureButton, .actionButton], consumeBack: false)
+            guard let newInputs = try session.addInputs(configuration: config) else {
+                print("[RayBan] Inputs: not available on these glasses")
+                return
+            }
+            inputs = newInputs
+            newInputs.statePublisher.listen { state in
+                print("[RayBan] Inputs state: \(state)")
+            }.store(in: sessionTokens)
+            newInputs.errorPublisher.listen { error in
+                print("[RayBan] Inputs error: \(error)")
+            }.store(in: sessionTokens)
+            inputsTask = Task { @MainActor [weak self] in
+                for await event in newInputs.events {
+                    print("[RayBan] Input: \(event)")
+                    let label: String?
+                    switch event {
+                    case .capture(let press, _, _): label = press == .shortPress ? "capture button" : nil
+                    case .select(let source, _): label = "\(source) tap"
+                    case .button(let type, _, _): label = "\(type) button"
+                    default: label = nil
+                    }
+                    if let label { self?.onTalkPressed?(label) }
+                }
+            }
+        } catch {
+            print("[RayBan] Inputs failed: \(error)")
+        }
+    }
+
     func stop() {
+        inputsTask?.cancel()
+        inputsTask = nil
+        inputs = nil
         sessionAttempts = 0
         startAfterRegistration = false
         streamTokens.clear()

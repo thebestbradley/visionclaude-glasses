@@ -142,6 +142,13 @@ class SpeechManager: NSObject, ObservableObject {
     private var elevenLabsClient: ElevenLabsTTSClient?
     private var elevenLabsVoiceId: String = "21m00Tcm4TlvDq8ikWAM" // Rachel default
 
+    // TTS — a Home Assistant speech engine (e.g. a Fish Audio voice), streamed.
+    // Takes priority over ElevenLabs when set. Token is read from the Keychain.
+    private var haVoiceBaseURL: URL?
+    private var haVoiceEngine: String = ""
+    private var streamPlayer: AVPlayer?
+    private var streamObservers: [NSObjectProtocol] = []
+
     // Fallback TTS — Apple (if no ElevenLabs key)
     private let appleSynthesizer = AVSpeechSynthesizer()
 
@@ -168,6 +175,13 @@ class SpeechManager: NSObject, ObservableObject {
             elevenLabsClient = nil
             print("[Speech] No ElevenLabs key — using Apple TTS fallback")
         }
+    }
+
+    func configureHomeAssistantVoice(baseURL: URL?, engineId: String) {
+        let engine = engineId.trimmingCharacters(in: .whitespacesAndNewlines)
+        haVoiceBaseURL = engine.isEmpty ? nil : baseURL
+        haVoiceEngine = engine
+        if haVoiceBaseURL != nil { print("[Speech] Home Assistant voice: \(engine)") }
     }
 
     func setVoice(_ voiceId: String) {
@@ -286,7 +300,9 @@ class SpeechManager: NSObject, ObservableObject {
     func speak(_ text: String) {
         isSpeaking = true
 
-        if let client = elevenLabsClient {
+        if let base = haVoiceBaseURL, !HomeAssistantToken.load().isEmpty {
+            speakWithHomeAssistant(base: base, text: text)
+        } else if let client = elevenLabsClient {
             speakWithElevenLabs(client, text: text)
         } else {
             speakWithApple(text)
@@ -294,6 +310,7 @@ class SpeechManager: NSObject, ObservableObject {
     }
 
     func stopSpeaking() {
+        stopStream()
         AudioDataPlayer.shared.stop()
         appleSynthesizer.stopSpeaking(at: .immediate)
         isSpeaking = false
@@ -325,6 +342,77 @@ class SpeechManager: NSObject, ObservableObject {
                 completion()
             }
         }
+    }
+
+    /// Asks Home Assistant for a TTS URL (fast, ~15 ms), then streams it with
+    /// AVPlayer so speech starts as soon as the first audio arrives (~0.7 s for
+    /// Fish Audio) instead of after the whole file is made.
+    private func speakWithHomeAssistant(base: URL, text: String) {
+        let engine = haVoiceEngine
+        Task {
+            let started = Date()
+            do {
+                var req = URLRequest(url: base.appendingPathComponent("api/tts_get_url"))
+                req.httpMethod = "POST"
+                req.timeoutInterval = 4
+                req.setValue("Bearer \(HomeAssistantToken.load())", forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: [
+                    "engine_id": engine, "message": String(text.prefix(1500)), "cache": true,
+                ])
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let path = json["path"] as? String,
+                      let audioURL = URL(string: path, relativeTo: base)?.absoluteURL else {
+                    throw NSError(domain: "HAVoice", code: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+                }
+                await MainActor.run { self.playStream(audioURL, text: text, started: started) }
+            } catch {
+                print("[Speech] Home Assistant voice failed (\(error.localizedDescription)) → Apple voice")
+                await MainActor.run { self.speakWithApple(text) }
+            }
+        }
+    }
+
+    @MainActor
+    private func playStream(_ url: URL, text: String, started: Date) {
+        stopStream()
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = false
+        streamPlayer = player
+        let center = NotificationCenter.default
+        let finish: (Bool) -> Void = { [weak self] ok in
+            guard let self, self.streamPlayer === player else { return }
+            self.stopStream()
+            if ok {
+                self.isSpeaking = false
+                self.onSpeechFinished?()
+            } else {
+                print("[Speech] Voice stream failed → Apple voice")
+                self.speakWithApple(text)
+            }
+        }
+        streamObservers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { _ in finish(true) })
+        streamObservers.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { _ in finish(false) })
+        streamObservers.append(item.observe(\.status, options: [.new]) { item, _ in
+            if item.status == .readyToPlay {
+                print("[Speech] Home Assistant voice started after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+            } else if item.status == .failed {
+                DispatchQueue.main.async { finish(false) }
+            }
+        } as NSObjectProtocol)
+        player.play()
+    }
+
+    private func stopStream() {
+        streamPlayer?.pause()
+        streamPlayer = nil
+        for o in streamObservers {
+            if let kvo = o as? NSKeyValueObservation { kvo.invalidate() } else { NotificationCenter.default.removeObserver(o) }
+        }
+        streamObservers.removeAll()
     }
 
     private func speakWithElevenLabs(_ client: ElevenLabsTTSClient, text: String) {

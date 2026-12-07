@@ -28,6 +28,7 @@ class SessionViewModel: ObservableObject {
                 voiceId: config.elevenLabsVoiceId
             )
             speechManager.setVoice(config.elevenLabsVoiceId)
+            speechManager.configureHomeAssistantVoice(baseURL: config.homeAssistantBaseURL, engineId: config.homeAssistantVoice)
             speechManager.setPauseThreshold(config.speechPauseThreshold)
             config.save()
         }
@@ -70,6 +71,7 @@ class SessionViewModel: ObservableObject {
             apiKey: config.elevenLabsAPIKey,
             voiceId: config.elevenLabsVoiceId
         )
+        speechManager.configureHomeAssistantVoice(baseURL: config.homeAssistantBaseURL, engineId: config.homeAssistantVoice)
 
         // Forward Ray-Ban frames for SwiftUI reactivity
         rayBanManager.$latestImage

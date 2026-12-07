@@ -17,6 +17,9 @@ struct ClaudeConfig: Codable {
     var homeAssistantURL: String = ""
     /// Try Home Assistant's own command matching before Claude.
     var homeAssistantFirst: Bool = true
+    /// Home Assistant speech engine to speak replies with (e.g. a Fish Audio
+    /// voice, "tts.my_voice"). Blank = ElevenLabs if set, else the iPhone voice.
+    var homeAssistantVoice: String = ""
 
     /// Host with whitespace, any scheme, path, or ":port" stripped, so a pasted
     /// "http://192.168.1.20:18790/" can't crash URL building.
@@ -127,5 +130,6 @@ extension ClaudeConfig {
         awayHost = try c.decodeIfPresent(String.self, forKey: .awayHost) ?? awayHost
         homeAssistantURL = try c.decodeIfPresent(String.self, forKey: .homeAssistantURL) ?? homeAssistantURL
         homeAssistantFirst = try c.decodeIfPresent(Bool.self, forKey: .homeAssistantFirst) ?? homeAssistantFirst
+        homeAssistantVoice = try c.decodeIfPresent(String.self, forKey: .homeAssistantVoice) ?? homeAssistantVoice
     }
 }

@@ -146,8 +146,7 @@ class SpeechManager: NSObject, ObservableObject {
     // Takes priority over ElevenLabs when set. Token is read from the Keychain.
     private var haVoiceBaseURL: URL?
     private var haVoiceEngine: String = ""
-    private var streamPlayer: AVPlayer?
-    private var streamObservers: [NSObjectProtocol] = []
+    private let wavStream = WAVStreamPlayer()
 
     // Fallback TTS — Apple (if no ElevenLabs key)
     private let appleSynthesizer = AVSpeechSynthesizer()
@@ -344,22 +343,26 @@ class SpeechManager: NSObject, ObservableObject {
         }
     }
 
-    /// Asks Home Assistant for a TTS URL (fast, ~15 ms), then streams it with
-    /// AVPlayer so speech starts as soon as the first audio arrives (~0.7 s for
-    /// Fish Audio) instead of after the whole file is made.
+    /// Asks Home Assistant for a TTS URL as streaming WAV, then plays the audio
+    /// as it arrives, so speech starts with the first chunk (~1 s for Fish
+    /// Audio) instead of after the whole file is made. Any failure before audio
+    /// starts falls back to the iPhone voice.
     private func speakWithHomeAssistant(base: URL, text: String) {
         let engine = haVoiceEngine
+        let token = HomeAssistantToken.load()
+        wavStream.stop()
         Task {
             let started = Date()
             do {
                 var req = URLRequest(url: base.appendingPathComponent("api/tts_get_url"))
                 req.httpMethod = "POST"
                 req.timeoutInterval = 4
-                req.setValue("Bearer \(HomeAssistantToken.load())", forHTTPHeaderField: "Authorization")
+                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.httpBody = try JSONSerialization.data(withJSONObject: [
                     "engine_id": engine, "message": String(text.prefix(1500)), "cache": true,
-                ])
+                    "options": ["preferred_format": "wav", "preferred_sample_rate": 24000, "preferred_sample_channels": 1],
+                ] as [String: Any])
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200,
                       let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -367,52 +370,28 @@ class SpeechManager: NSObject, ObservableObject {
                       let audioURL = URL(string: path, relativeTo: base)?.absoluteURL else {
                     throw NSError(domain: "HAVoice", code: (resp as? HTTPURLResponse)?.statusCode ?? 0)
                 }
-                await MainActor.run { self.playStream(audioURL, text: text, started: started) }
+                try await wavStream.play(url: audioURL, onStart: {
+                    print("[Speech] Home Assistant voice started after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                })
+                await MainActor.run {
+                    self.isSpeaking = false
+                    self.onSpeechFinished?()
+                }
+            } catch is CancellationError {
+                // stopped by the user
             } catch {
-                print("[Speech] Home Assistant voice failed (\(error.localizedDescription)) → Apple voice")
-                await MainActor.run { self.speakWithApple(text) }
+                print("[Speech] Home Assistant voice failed (\(error.localizedDescription))")
+                if !wavStream.didStartAudio {
+                    await MainActor.run { self.speakWithApple(text) }
+                } else {
+                    await MainActor.run { self.isSpeaking = false; self.onSpeechFinished?() }
+                }
             }
         }
-    }
-
-    @MainActor
-    private func playStream(_ url: URL, text: String, started: Date) {
-        stopStream()
-        let item = AVPlayerItem(url: url)
-        let player = AVPlayer(playerItem: item)
-        player.automaticallyWaitsToMinimizeStalling = false
-        streamPlayer = player
-        let center = NotificationCenter.default
-        let finish: (Bool) -> Void = { [weak self] ok in
-            guard let self, self.streamPlayer === player else { return }
-            self.stopStream()
-            if ok {
-                self.isSpeaking = false
-                self.onSpeechFinished?()
-            } else {
-                print("[Speech] Voice stream failed → Apple voice")
-                self.speakWithApple(text)
-            }
-        }
-        streamObservers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { _ in finish(true) })
-        streamObservers.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { _ in finish(false) })
-        streamObservers.append(item.observe(\.status, options: [.new]) { item, _ in
-            if item.status == .readyToPlay {
-                print("[Speech] Home Assistant voice started after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-            } else if item.status == .failed {
-                DispatchQueue.main.async { finish(false) }
-            }
-        } as NSObjectProtocol)
-        player.play()
     }
 
     private func stopStream() {
-        streamPlayer?.pause()
-        streamPlayer = nil
-        for o in streamObservers {
-            if let kvo = o as? NSKeyValueObservation { kvo.invalidate() } else { NotificationCenter.default.removeObserver(o) }
-        }
-        streamObservers.removeAll()
+        wavStream.stop()
     }
 
     private func speakWithElevenLabs(_ client: ElevenLabsTTSClient, text: String) {
@@ -469,5 +448,145 @@ extension SpeechManager: AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor in self.isSpeaking = false }
+    }
+}
+
+
+// MARK: - Streaming WAV player
+
+/// Plays a streaming 16-bit PCM WAV over HTTP while it downloads (the format
+/// Home Assistant returns for preferred_format=wav). AVPlayer can't play Home
+/// Assistant's chunked TTS streams, so this feeds PCM buffers to AVAudioEngine.
+final class WAVStreamPlayer {
+    private var engine: AVAudioEngine?
+    private var node: AVAudioPlayerNode?
+    private var task: Task<Void, Error>?
+    private(set) var didStartAudio = false
+    private let lock = NSLock()
+
+    struct StreamError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        node?.stop()
+        engine?.stop()
+        node = nil
+        engine = nil
+    }
+
+    /// Returns when playback has finished. Throws if nothing arrives within
+    /// `firstByteTimeout` or the stream isn't 16-bit PCM WAV.
+    func play(url: URL, firstByteTimeout: TimeInterval = 5, onStart: @escaping () -> Void) async throws {
+        stop()
+        didStartAudio = false
+        let t = Task<Void, Error> { try await self.run(url: url, firstByteTimeout: firstByteTimeout, onStart: onStart) }
+        task = t
+        try await t.value
+    }
+
+    private func run(url: URL, firstByteTimeout: TimeInterval, onStart: @escaping () -> Void) async throws {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = firstByteTimeout
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            throw StreamError(errorDescription: "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+
+        var header = [UInt8]()
+        var format: AVAudioFormat?
+        var bytesPerFrame = 2
+        var pending = [UInt8]()
+        var scheduled = 0
+        var lastScheduled: (() -> Void)?
+        let done = AsyncStream<Void>.makeStream()
+
+        func setUp(sampleRate: Double, channels: Int) throws {
+            guard let f = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
+                                        channels: AVAudioChannelCount(channels), interleaved: false) else {
+                throw StreamError(errorDescription: "bad audio format")
+            }
+            let e = AVAudioEngine()
+            let n = AVAudioPlayerNode()
+            e.attach(n)
+            e.connect(n, to: e.mainMixerNode, format: f)
+            try e.start()
+            n.play()
+            engine = e; node = n; format = f
+            bytesPerFrame = 2 * channels
+        }
+
+        func schedule(_ raw: ArraySlice<UInt8>, last: Bool) {
+            guard let f = format, let n = node else { return }
+            let frames = raw.count / bytesPerFrame
+            guard frames > 0, let buf = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(frames)) else {
+                if last { done.continuation.finish() }
+                return
+            }
+            buf.frameLength = AVAudioFrameCount(frames)
+            let ch = Int(f.channelCount)
+            raw.withUnsafeBytes { p in
+                let s16 = p.bindMemory(to: Int16.self)
+                for c in 0..<ch {
+                    let out = buf.floatChannelData![c]
+                    for i in 0..<frames { out[i] = Float(Int16(littleEndian: s16[i * ch + c])) / 32768 }
+                }
+            }
+            scheduled += 1
+            if last {
+                n.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { _ in done.continuation.finish() }
+            } else {
+                n.scheduleBuffer(buf, completionHandler: nil)
+            }
+            if !didStartAudio { didStartAudio = true; onStart() }
+        }
+
+        let chunk = 4800 // ~0.1 s at 24 kHz mono 16-bit
+        for try await b in bytes {
+            try Task.checkCancellation()
+            if format == nil {
+                header.append(b)
+                // Find the "data" chunk; the stream's sizes are 0xFFFFFFFF, so ignore them.
+                if header.count >= 12, let dataIdx = Self.find(Array("data".utf8), in: header), header.count >= dataIdx + 8 {
+                    guard let fmtIdx = Self.find(Array("fmt ".utf8), in: header), header.count >= fmtIdx + 24 else {
+                        throw StreamError(errorDescription: "not a WAV stream")
+                    }
+                    let audioFormat = Int(header[fmtIdx + 8]) | Int(header[fmtIdx + 9]) << 8
+                    let channels = Int(header[fmtIdx + 10]) | Int(header[fmtIdx + 11]) << 8
+                    let rate = (fmtIdx + 12..<fmtIdx + 16).reversed().reduce(0) { $0 << 8 | Int(header[$1]) }
+                    let bits = Int(header[fmtIdx + 22]) | Int(header[fmtIdx + 23]) << 8
+                    guard audioFormat == 1, bits == 16, channels > 0, rate > 0 else {
+                        throw StreamError(errorDescription: "unsupported WAV (format \(audioFormat), \(bits) bit)")
+                    }
+                    try setUp(sampleRate: Double(rate), channels: channels)
+                    pending.append(contentsOf: header[(dataIdx + 8)...])
+                    header.removeAll()
+                } else if header.count > 4096 {
+                    throw StreamError(errorDescription: "no audio data in stream")
+                }
+                continue
+            }
+            pending.append(b)
+            if pending.count >= chunk {
+                let usable = pending.count - pending.count % bytesPerFrame
+                schedule(pending[0..<usable], last: false)
+                pending.removeFirst(usable)
+            }
+        }
+        guard format != nil else { throw StreamError(errorDescription: "empty stream") }
+        schedule(pending[0..<(pending.count - pending.count % bytesPerFrame)], last: true)
+        _ = lastScheduled
+        for await _ in done.stream {}
+        try Task.checkCancellation()
+        node?.stop()
+        engine?.stop()
+    }
+
+    private static func find(_ needle: [UInt8], in hay: [UInt8]) -> Int? {
+        guard hay.count >= needle.count else { return nil }
+        for i in 0...(hay.count - needle.count) where Array(hay[i..<i + needle.count]) == needle { return i }
+        return nil
     }
 }

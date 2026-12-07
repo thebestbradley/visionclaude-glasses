@@ -31,11 +31,11 @@ struct SettingsView: View {
                 serverSection
                 homeAssistantSection
 
-                // -- Meta Ray-Ban Glasses --
-                rayBanSection
-
                 // -- Voice & Speech --
                 voiceSection
+
+                // -- Meta Ray-Ban Glasses --
+                rayBanSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Settings")
@@ -185,8 +185,6 @@ struct SettingsView: View {
             Label("Gateway Connection", systemImage: "network")
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
-        } footer: {
-            Text("Host is your Mac's address at home. Away Host is optional: put your Mac's Tailscale name (your-mac.your-tailnet.ts.net) there and the app switches to it automatically when the home address can't be reached. Tailscale must be on for both the Mac and the iPhone.")
         }
     }
 
@@ -252,8 +250,6 @@ struct SettingsView: View {
             Label("Home Assistant", systemImage: "house")
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
-        } footer: {
-            Text("Plain commands like \"turn off the desk lamp\" go straight to Home Assistant and happen in under a second. Anything it doesn't recognize, like \"turn off that lamp\", goes to Claude with what your glasses see. Only devices exposed to Assist can be controlled. Voice speaks replies with one of Home Assistant's speech engines (for example a Fish Audio voice), streamed so it starts quickly. The token is stored in the iPhone's Keychain.")
         }
     }
 
@@ -393,8 +389,6 @@ struct SettingsView: View {
             Label("Vision Modes", systemImage: "eye.circle")
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
-        } footer: {
-            Text("Modes inject specialized context so Claude responds as a domain expert. Toggle built-in modes to show or hide them from the quick selector.")
         }
     }
 
@@ -455,8 +449,6 @@ struct SettingsView: View {
             Label("Camera Source", systemImage: "camera")
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
-        } footer: {
-            Text("Choose between the iPhone camera or Meta Ray-Ban glasses for the video feed. Adjust capture rate and quality to balance performance.")
         }
     }
 
@@ -545,16 +537,6 @@ struct SettingsView: View {
             Label("Meta Ray-Ban Glasses", systemImage: "eyeglasses")
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
-        } footer: {
-            if activeFrameSource == .rayBan && !frameSourceStatus.isConnected {
-                if !rayBanManager.isRegistered {
-                    Text("Tap 'Connect Glasses via Meta AI' to register. This will open the Meta AI app for approval.")
-                } else {
-                    Text("Registered but stream not active. Make sure glasses are powered on with hinges open, and Developer Mode is enabled.")
-                }
-            } else {
-                Text("Pair your Meta Ray-Ban smart glasses to use their camera as a live video source.")
-            }
         }
     }
 
@@ -610,10 +592,6 @@ struct SettingsView: View {
             Label("Voice & Speech", systemImage: "mic.circle")
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
-        } footer: {
-            Text(config.listenMode == "wake"
-                 ? "Only sends what you say after \"Hey \(config.wakeWord)\", after a press of the glasses' capture button or a tap on the touchpad (you'll hear a short tone), or as a quick reply within a few seconds of an answer. It stops listening when you pause."
-                 : "Sends everything you say after a pause. A press of the glasses' capture button or a tap on the touchpad cuts in and starts a fresh request. Pause Threshold sets how long it waits after you stop speaking.")
         }
     }
 
@@ -667,8 +645,6 @@ struct SettingsView: View {
             Label("ElevenLabs TTS", systemImage: "waveform.circle")
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
-        } footer: {
-            Text("Add an ElevenLabs API key to unlock premium text-to-speech voices with natural intonation.")
         }
     }
 
@@ -816,8 +792,6 @@ struct AddCustomModeView: View {
                         .font(.body)
                 } header: {
                     Text("System Prompt")
-                } footer: {
-                    Text("Instructions for Claude when this mode is active. Be specific about the expertise and response style you want.")
                 }
 
                 // Quick Actions
@@ -825,8 +799,6 @@ struct AddCustomModeView: View {
                     TextField("What is this?, Check condition, Read label", text: $quickActionsText)
                 } header: {
                     Text("Quick Actions (comma-separated)")
-                } footer: {
-                    Text("Suggested voice commands shown when this mode is selected.")
                 }
 
                 // Preview

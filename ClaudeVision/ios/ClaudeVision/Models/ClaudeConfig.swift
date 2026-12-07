@@ -10,7 +10,7 @@ struct ClaudeConfig: Codable {
     var elevenLabsVoiceId: String = "21m00Tcm4TlvDq8ikWAM" // Rachel (default)
     var channelToken: String = ""
     /// Optional second address for the same Mac, used when the home host can't be
-    /// reached, e.g. the Mac's Tailscale IP (100.x.y.z) for use away from home.
+    /// reached, e.g. the Mac's Tailscale name (my-mac.tailnet.ts.net) for use away from home.
     var awayHost: String = ""
 
     /// Host with whitespace, any scheme, path, or ":port" stripped, so a pasted

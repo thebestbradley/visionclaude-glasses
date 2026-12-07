@@ -29,7 +29,7 @@ Meta's SDK uses Wi-Fi for camera streaming only when the app has the Hotspot Con
 
 ## Home / away host selection (`Services/ClaudeBridge.swift`)
 
-`ClaudeConfig` holds `gatewayHost` (home) and an optional `awayHost` (e.g. the Mac's Tailscale IP). Before every connect and reconnect, `selectHost()` probes `/health` on both at the same time with a 2.5 s timeout and uses home if it answers, otherwise away. An `NWPathMonitor` reconnects when the phone's path changes between Wi-Fi and cellular, and a failed ping triggers a reconnect, so a socket left pointing at the home LAN IP doesn't hang after you leave. Uploads, audio URLs and `/chat` all go through the currently selected host. Settings saved by older builds still load because `ClaudeConfig` decodes each key with `decodeIfPresent`.
+`ClaudeConfig` holds `gatewayHost` (home) and an optional `awayHost` (e.g. the Mac's Tailscale MagicDNS name). ATS blocks plain HTTP to `100.x` CGNAT addresses (only private LAN ranges fall under `NSAllowsLocalNetworking`), so Info.plist has an `NSExceptionDomains` entry allowing insecure loads to `*.ts.net` only; WireGuard encrypts that hop. Before every connect and reconnect, `selectHost()` probes `/health` on both at the same time with a 2.5 s timeout and uses home if it answers, otherwise away. An `NWPathMonitor` reconnects when the phone's path changes between Wi-Fi and cellular, and a failed ping triggers a reconnect, so a socket left pointing at the home LAN IP doesn't hang after you leave. Uploads, audio URLs and `/chat` all go through the currently selected host. Settings saved by older builds still load because `ClaudeConfig` decodes each key with `decodeIfPresent`.
 
 ## Configuration
 

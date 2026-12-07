@@ -125,7 +125,7 @@ struct SettingsView: View {
                 settingIcon("globe", color: .blue)
                 Text("Away Host")
                 Spacer()
-                TextField("Optional, e.g. Tailscale 100.x.y.z", text: $config.awayHost)
+                TextField("Optional: your-mac.tailnet.ts.net", text: $config.awayHost)
                     .multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -191,7 +191,7 @@ struct SettingsView: View {
                 .textCase(nil)
                 .font(.subheadline.weight(.semibold))
         } footer: {
-            Text("Host is your Mac's address at home. Away Host is optional: put your Mac's Tailscale IP (100.x.y.z) there and the app switches to it automatically when the home address can't be reached. Tailscale must be on for both the Mac and the iPhone.")
+            Text("Host is your Mac's address at home. Away Host is optional: put your Mac's Tailscale name (your-mac.your-tailnet.ts.net) there and the app switches to it automatically when the home address can't be reached. Tailscale must be on for both the Mac and the iPhone.")
         }
     }
 

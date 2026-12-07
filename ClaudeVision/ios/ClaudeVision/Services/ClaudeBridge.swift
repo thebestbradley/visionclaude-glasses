@@ -89,14 +89,18 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         defer { session.finishTasksAndInvalidate() }
         do {
             let (_, response) = try await session.data(from: config.healthURL)
-            return (response as? HTTPURLResponse)?.statusCode == 200
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code != 200 { print("[Bridge] Probe \(config.cleanHost): HTTP \(code)") }
+            return code == 200
         } catch {
+            let ns = error as NSError
+            print("[Bridge] Probe \(config.cleanHost) failed: \(ns.domain) \(ns.code) \(ns.localizedDescription)")
             return false
         }
     }
 
     /// Picks the host to use: home when it answers, otherwise the away host
-    /// (e.g. the Mac's Tailscale IP). Both are probed at the same time.
+    /// (e.g. the Mac's Tailscale name). Both are probed at the same time.
     private func selectHost() async -> ClaudeConfig {
         let base = baseConfig
         guard base.awayHostIsUsable else { return base }

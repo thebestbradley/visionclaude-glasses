@@ -89,6 +89,7 @@ class SessionViewModel: ObservableObject {
             .sink { [weak self] status in
                 guard let self, self.activeFrameSource == .rayBan else { return }
                 self.frameSourceStatus = status
+                if status.isConnected { self.autoStartListening() }
             }
             .store(in: &cancellables)
 
@@ -140,6 +141,7 @@ class SessionViewModel: ObservableObject {
                     self.errorMessage = nil
                     try? AudioSessionManager.shared.configureForVoiceChat()
                     self.startActiveFrameSource()
+                    self.autoStartListening()
                 }
             }
         }
@@ -313,6 +315,19 @@ class SessionViewModel: ObservableObject {
     private static let buttonWindow: TimeInterval = 10
 
     private var wakeMode: Bool { config.listenMode == "wake" }
+
+    /// Start the mic by itself once both Claude and the glasses video are up,
+    /// so "Hey Mars" works without pressing anything first. Waits a moment so
+    /// the glasses' audio route isn't changed while their session is starting.
+    func autoStartListening() {
+        guard isConnected, frameSourceStatus.isConnected else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.isConnected, !self.speechManager.isListening,
+                  !self.speechManager.isSpeaking, !self.isProcessing else { return }
+            print("[Session] Auto-starting listening")
+            self.startListening()
+        }
+    }
 
     func startListening(followUp: Bool) {
         if followUp && wakeMode && lastReplyAsked { arm(for: Self.followUpWindow) }

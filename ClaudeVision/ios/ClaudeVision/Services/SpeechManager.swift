@@ -243,6 +243,9 @@ class SpeechManager: NSObject, ObservableObject {
                 guard let self, self.recognitionRequest === request else { return }
                 if let result {
                     let heard = result.bestTranscription.formattedString
+                    if self.transcribedText.isEmpty && !heard.isEmpty {
+                        print("[Speech] Hearing: \"\(heard.prefix(40))\"")
+                    }
                     self.transcribedText = [self.carried, heard].filter { !$0.isEmpty }.joined(separator: " ")
                     if !heard.isEmpty { self.resetSilenceTimer() }
                     if result.isFinal { self.continueAfterRecognizerStopped(reason: "final") }

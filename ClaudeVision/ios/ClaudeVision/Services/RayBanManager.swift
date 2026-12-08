@@ -43,9 +43,11 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published private(set) var cameraOn = false
     private var framesSinceStart = 0
     private var cameraStarting = false
+    private var cameraAfterRestart = false
+    private var lastCameraSessionRestart = Date.distantPast
     private var cameraStartBegan = Date.distantPast
     private var cameraIdleTimer: Timer?
-    private static let cameraIdleSeconds: TimeInterval = 20
+    private static let cameraIdleSeconds: TimeInterval = 10
     private var deviceSelector: AutoDeviceSelector?
     private let sessionTokens = ListenerTokenBag()
     private let streamTokens = ListenerTokenBag()
@@ -248,6 +250,10 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             sessionAttempts = 0
             connectionStatus = .connected
             if let session = deviceSession { startInputs(session) }
+            if cameraAfterRestart {
+                cameraAfterRestart = false
+                Task { await self.startCamera() }
+            }
         case .stopped:
             streamTokens.clear()
             camera = nil
@@ -289,7 +295,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         while Date() < deadline {
             if camera != nil, framesSinceStart >= settle, let image = latestImage,
                let jpeg = image.jpegData(compressionQuality: jpegQuality) {
-                print("[RayBan] Captured frame after \(framesSinceStart) frames (\(jpeg.count) bytes)")
+                print("[RayBan] Captured frame after \(framesSinceStart) frames, \(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale)) (\(jpeg.count) bytes)")
                 keepCameraAlive()
                 return jpeg
             }
@@ -405,7 +411,17 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             stream.errorPublisher.listen { [weak self] (error: StreamError) in
                 Task { @MainActor [weak self] in
                     print("[RayBan] Stream error: \(error)")
-                    self?.stopCamera()
+                    guard let self else { return }
+                    let neverStreamed = self.framesSinceStart == 0
+                    self.stopCamera()
+                    // The stream sometimes can't start again on the same session (seen on iPad):
+                    // restart the glasses session once, then start the camera when it's back.
+                    if neverStreamed, Date().timeIntervalSince(self.lastCameraSessionRestart) > 60 {
+                        self.lastCameraSessionRestart = Date()
+                        self.cameraAfterRestart = true
+                        print("[RayBan] Camera wouldn't start; restarting the glasses session")
+                        self.deviceSession?.stop()
+                    }
                 }
             }.store(in: streamTokens)
 

@@ -281,6 +281,20 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     }
 
     /// Upload image via HTTP multipart (for large images, avoids base64 bloat over WS)
+    /// Tell the server about a request the phone answered itself (Home Assistant fast path),
+    /// so it lands in the shared activity log. Best effort; failures are ignored.
+    func logLocalExchange(heard: String, said: String) {
+        var request = URLRequest(url: config.baseURL.appendingPathComponent("log"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5
+        if !config.trimmedToken.isEmpty {
+            request.setValue("Bearer \(config.trimmedToken)", forHTTPHeaderField: "Authorization")
+        }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["heard": heard, "said": said, "via": "home assistant"])
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
     func uploadImage(text: String, image: Data, source: String = "iphone") async throws {
         let url = config.baseURL.appendingPathComponent("upload")
         var request = URLRequest(url: url)

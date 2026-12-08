@@ -138,6 +138,18 @@ Setup:
    and allow `mcp__homeassistant` in `session/.claude/settings.local.json`. It can only reach entities exposed to Assist, so expose what you want Claude to see (calendars too: exposing a calendar gives Claude Home Assistant's calendar tool).
 4. Optional, a voice: in the app's Settings → Home Assistant → **Voice**, pick any of your Home Assistant text-to-speech engines (Piper, a cloud voice, etc.). Replies stream as they're generated, so they start in about a second. Leave it blank for the iPhone's voice.
 
+### Saving notes and ideas
+
+Say *"save this"* (double-press first to include a photo), *"note to self: …"* or *"content idea: …"*. Set these on the channel server (in `.mcp.json`, under the visionclaude server's `env`) and allow `mcp__visionclaude__save_capture`:
+
+- `VISIONCLAUDE_CAPTURE_INBOX_DIR`: a folder where each note becomes its own Markdown file (works well as an Obsidian inbox).
+- `VISIONCLAUDE_CAPTURE_IDEAS_FILE`: a Markdown file that content ideas are added to, one bullet each.
+- `VISIONCLAUDE_CAPTURE_PHOTO_DIR` (defaults to the inbox folder) and `VISIONCLAUDE_TZ` (for dates in file names).
+
+### Sharing memory with another assistant
+
+Set `VISIONCLAUDE_ACTIVITY_DB` to a SQLite file and every exchange (what you said, what Claude answered, including requests Home Assistant handled on the phone) is recorded in an `interactions` table, with `where_` = `Glasses` (change it with `VISIONCLAUDE_ACTIVITY_WHERE`). Point another assistant's log at the same file and each can look up what you told the other.
+
 ### Teaching it your home
 
 So Claude knows which lamp is "that lamp" and which room you're in:

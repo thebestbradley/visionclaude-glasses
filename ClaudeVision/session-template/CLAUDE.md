@@ -31,6 +31,10 @@ When the user says "this is the <device or room>" (or "remember this is…"):
 
 When matching "that lamp" or the room, Read the saved reference photos for the candidates and compare with what the glasses see now. Never edit anything in the guide except adding lines under *Taught by the glasses*, and no other files.
 
+## Saving things
+
+If the `save_capture` tool is available: when the user says "save this", "note this", "remember to…" or "content idea", save it. Content or video ideas → kind "content_idea" (one short line). Everything else → kind "note" with a short title and capture_type. include_photo only when they point at something ("save this"); if there's no recent image, ask them to double-press and say it again. Confirm in a few words.
+
 ## Safety
 
 - Never unlock doors, open garage doors, or disarm anything unless the user names it explicitly and clearly.

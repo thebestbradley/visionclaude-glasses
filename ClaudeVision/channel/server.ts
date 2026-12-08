@@ -41,6 +41,18 @@ const REFERENCE_DIR = process.env.VISIONCLAUDE_REFERENCE_DIR || ''
 let lastImagePath = ''
 let lastImageAt = 0
 
+// Optional: "save this" / "content idea" captures into a notes folder (e.g. an Obsidian vault).
+// save_capture exists when either target is set. Photos go to CAPTURE_PHOTO_DIR.
+const CAPTURE_INBOX_DIR = process.env.VISIONCLAUDE_CAPTURE_INBOX_DIR || ''   // one note per capture
+const CAPTURE_IDEAS_FILE = process.env.VISIONCLAUDE_CAPTURE_IDEAS_FILE || '' // content ideas, one bullet each
+const CAPTURE_PHOTO_DIR = process.env.VISIONCLAUDE_CAPTURE_PHOTO_DIR || CAPTURE_INBOX_DIR
+const LOCAL_TZ = process.env.VISIONCLAUDE_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone
+
+// Optional: record each exchange (what was heard, what was said) in a SQLite activity log
+// shared with other assistants. Table `interactions` is created if missing.
+const ACTIVITY_DB = process.env.VISIONCLAUDE_ACTIVITY_DB || ''
+const ACTIVITY_WHERE = process.env.VISIONCLAUDE_ACTIVITY_WHERE || 'Glasses'
+
 // Load .env for ElevenLabs key
 try {
   for (const line of readFileSync(ENV_FILE, 'utf8').split('\n')) {
@@ -52,6 +64,54 @@ try {
 let ELEVENLABS_KEY = process.env.ELEVENLABS_API_KEY ?? ''
 const ELEVENLABS_VOICE = process.env.ELEVENLABS_VOICE_ID ?? 'XB0fDUnXU5powFXDhCwa' // Charlotte
 const ELEVENLABS_MODEL = 'eleven_flash_v2_5'
+
+// ── Local time helpers ───────────────────────────────────────────────────
+function localParts(d = new Date()) {
+  const f = new Intl.DateTimeFormat('en-CA', {
+    timeZone: LOCAL_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  })
+  const p = Object.fromEntries(f.formatToParts(d).map(x => [x.type, x.value]))
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === '24' ? '00' : p.hour}${p.minute}` }
+}
+
+// ── Shared activity log ──────────────────────────────────────────────────
+import { Database } from 'bun:sqlite'
+let activityDb: Database | null = null
+function activity(): Database | null {
+  if (!ACTIVITY_DB) return null
+  if (activityDb) return activityDb
+  try {
+    activityDb = new Database(ACTIVITY_DB)
+    activityDb.exec('PRAGMA busy_timeout = 3000')
+    activityDb.exec(`CREATE TABLE IF NOT EXISTS interactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL,
+      where_ TEXT NOT NULL, heard TEXT, said TEXT, actions TEXT NOT NULL DEFAULT '[]',
+      meta TEXT NOT NULL DEFAULT '{}', run_id TEXT UNIQUE)`)
+  } catch (e) { log(`activity log unavailable: ${e}`); activityDb = null }
+  return activityDb
+}
+// The last message heard from the glasses, waiting for Claude's reply.
+let pendingHeard: { id: string; ts: number; text: string; image: boolean } | null = null
+let lastLogged: { row: number; at: number } | null = null
+function recordExchange(heard: string, said: string, ts: number, runId: string, meta: Record<string, unknown>) {
+  const db = activity(); if (!db) return
+  try {
+    const res = db.query('INSERT INTO interactions (ts,source,kind,where_,heard,said,actions,meta,run_id) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(ts, 'you', 'voice', ACTIVITY_WHERE, heard, said, '[]', JSON.stringify(meta), runId)
+    lastLogged = { row: Number(res.lastInsertRowid), at: Date.now() }
+  } catch (e) { log(`activity log write failed: ${e}`) }
+}
+function recordReply(text: string) {
+  const db = activity(); if (!db) return
+  if (pendingHeard) {
+    const p = pendingHeard; pendingHeard = null
+    recordExchange(p.text, text, p.ts / 1000, `glasses-${p.id}`, { via: 'claude', image: p.image })
+  } else if (lastLogged && Date.now() - lastLogged.at < 120_000) {
+    // A second reply to the same request: add it to that row.
+    try { db.query("UPDATE interactions SET said = COALESCE(said,'') || ' ' || ? WHERE id = ?").run(text, lastLogged.row) } catch {}
+  }
+}
 
 // ── Auth ──────────────────────────────────────────────────────────────────
 // Generate a random token on first run, save it, reuse on restarts
@@ -217,6 +277,21 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
         required: ['label'],
       },
     }] : []),
+    ...(CAPTURE_INBOX_DIR || CAPTURE_IDEAS_FILE ? [{
+      name: 'save_capture',
+      description: 'Save something the user wants to keep. kind "note": a capture note in their inbox (a thought, task, reminder-to-self, thing to look into). kind "content_idea": one line added to their content ideas list. Set include_photo when they said "this"/"save this" about what they are looking at; it attaches the latest glasses image (must be under 2 minutes old). Returns where it was saved.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['note', 'content_idea'] },
+          title: { type: 'string', description: 'Short title, a few words' },
+          text: { type: 'string', description: 'What they said, cleaned up (no filler or false starts) but in their words and meaning' },
+          capture_type: { type: 'string', enum: ['task', 'idea', 'reflection', 'reference', 'commitment'], description: 'For notes: what kind of capture it is' },
+          include_photo: { type: 'boolean' },
+        },
+        required: ['kind', 'text'],
+      },
+    }] : []),
   ],
 }))
 
@@ -242,6 +317,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
 
         const audioUrl = await audioPromise
         broadcast({ type: 'reply', id, text, audio_url: audioUrl })
+        recordReply(text)
         logActivity({ ts: new Date().toISOString(), direction: 'out', source: 'claude', text: text.slice(0, 100) })
         log(`→ reply: ${text.slice(0, 80)}${text.length > 80 ? '...' : ''}`)
 
@@ -260,6 +336,46 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         copyFileSync(lastImagePath, join(REFERENCE_DIR, name))
         log(`🖼 saved reference ${name}`)
         return { content: [{ type: 'text', text: `saved ${name} in ${REFERENCE_DIR}` }] }
+      }
+
+      case 'save_capture': {
+        const kind = String(args.kind ?? '')
+        const text = String(args.text ?? '').trim()
+        if (!text) throw new Error('nothing to save')
+        const { date, time } = localParts()
+        const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'capture'
+        const title = String(args.title ?? '').trim().replace(/[\\/:*?"<>|#^\[\]]/g, '').slice(0, 60) || text.split(/\s+/).slice(0, 6).join(' ')
+        let photo = ''
+        if (args.include_photo) {
+          if (!lastImagePath || Date.now() - lastImageAt > 120_000) throw new Error('no recent image; ask them to double-press and try again')
+          mkdirSync(CAPTURE_PHOTO_DIR, { recursive: true })
+          photo = `glasses-${date}-${time}-${slug(title)}.jpg`
+          let n = 1
+          while (existsSync(join(CAPTURE_PHOTO_DIR, photo))) photo = `glasses-${date}-${time}-${slug(title)}-${++n}.jpg`
+          copyFileSync(lastImagePath, join(CAPTURE_PHOTO_DIR, photo))
+        }
+        if (kind === 'content_idea') {
+          if (!CAPTURE_IDEAS_FILE) throw new Error('content ideas are not set up')
+          let existing = ''
+          try { existing = readFileSync(CAPTURE_IDEAS_FILE, 'utf8') } catch {}
+          const line = `- ${text}${photo ? ` ([[${photo}|photo]])` : ''}\n`
+          writeFileSync(CAPTURE_IDEAS_FILE, existing + (existing && !existing.endsWith('\n') ? '\n' : '') + line)
+          log(`💡 content idea saved${photo ? ' with photo' : ''}`)
+          return { content: [{ type: 'text', text: `added to ${basename(CAPTURE_IDEAS_FILE)}${photo ? ` with photo ${photo}` : ''}` }] }
+        }
+        if (!CAPTURE_INBOX_DIR) throw new Error('notes are not set up')
+        const type = ['task', 'idea', 'reflection', 'reference', 'commitment'].includes(String(args.capture_type)) ? String(args.capture_type) : 'idea'
+        mkdirSync(CAPTURE_INBOX_DIR, { recursive: true })
+        let file = `${title} ${date.replace(/-/g, '')}-${time}.md`
+        let n = 1
+        while (existsSync(join(CAPTURE_INBOX_DIR, file))) file = `${title} ${date.replace(/-/g, '')}-${time}-${++n}.md`
+        writeFileSync(join(CAPTURE_INBOX_DIR, file), [
+          '---', 'type: capture', `capture_type: ${type}`, 'status: inbox', `captured: ${date}`, 'source: spoken', 'via: glasses', '---', '',
+          `# ${title}`, '', 'Captured thought:', '', text, '', ...(photo ? [`![[${photo}]]`, ''] : []),
+          '## Processing notes', '', '- Timing:', '- Destination:', '- Open question:', '',
+        ].join('\n'))
+        log(`📝 capture saved: ${file}`)
+        return { content: [{ type: 'text', text: `saved note "${file}"${photo ? ` with photo ${photo}` : ''}` }] }
       }
 
       case 'edit_message': {
@@ -289,6 +405,7 @@ function deliver(
   image?: { path: string; name: string }
 ): void {
   if (image) { lastImagePath = image.path; lastImageAt = Date.now() }
+  if (text) pendingHeard = { id, ts: Date.now(), text, image: !!image }
   void mcp.notification({
     method: 'notifications/claude/channel',
     params: {
@@ -423,6 +540,19 @@ Bun.serve({
     }
 
     // ── Activity log ─────────────────────────────────────────────────────
+    // The phone reports requests it handled itself (Home Assistant fast path), for the shared log.
+    if (url.pathname === '/log' && req.method === 'POST') {
+      if (!checkAuth(req)) return unauthorized()
+      try {
+        const body = await req.json() as { heard?: string; said?: string; via?: string }
+        if (body.heard && body.said) {
+          recordExchange(String(body.heard).slice(0, 1000), String(body.said).slice(0, 2000), Date.now() / 1000,
+            `glasses-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, { via: String(body.via ?? 'home assistant') })
+        }
+        return Response.json({ ok: true })
+      } catch { return new Response('bad request', { status: 400 }) }
+    }
+
     if (url.pathname === '/activity') {
       if (!checkAuth(req)) return unauthorized()
       return Response.json({ activity: activityLog })

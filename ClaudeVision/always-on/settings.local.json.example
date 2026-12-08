@@ -1,17 +1,28 @@
 {
-  "enabledMcpjsonServers": ["visionclaude", "homeassistant"],
+  "enabledMcpjsonServers": [
+    "visionclaude",
+    "homeassistant"
+  ],
   "permissions": {
     "defaultMode": "dontAsk",
     "allow": [
       "mcp__visionclaude__reply",
       "mcp__visionclaude__edit_message",
       "mcp__visionclaude__save_reference",
+      "mcp__visionclaude__save_capture",
       "mcp__homeassistant",
       "Read(~/.claude/channels/visionclaude/**)",
       "Read(~/home-guide/**)",
       "Edit(~/home-guide/Home Devices Guide.md)",
       "WebSearch"
     ],
-    "deny": ["Bash", "Write", "NotebookEdit", "WebFetch", "Task", "Agent"]
+    "deny": [
+      "Bash",
+      "Write",
+      "NotebookEdit",
+      "WebFetch",
+      "Task",
+      "Agent"
+    ]
   }
 }

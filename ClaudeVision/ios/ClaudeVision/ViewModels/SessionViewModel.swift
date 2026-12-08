@@ -586,6 +586,7 @@ class SessionViewModel: ObservableObject {
             if !token.isEmpty,
                let result = await HomeAssistantClient(baseURL: haURL, token: token).handle(text) {
                 transcript.append(TranscriptMessage(role: .assistant, text: result.speech))
+                bridge.logLocalExchange(heard: text, said: result.speech)
                 lastReplyAsked = result.speech.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
                 state = .speaking
                 speechManager.speak(result.speech)

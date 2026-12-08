@@ -557,6 +557,7 @@ class SessionViewModel: ObservableObject {
             return
         }
         isProcessing = true
+        speechManager.playSentEarcon()
         // Safety net: never stay stuck "thinking" (lost reply, hung camera) and ignore him.
         let requestId = UUID()
         currentRequestId = requestId

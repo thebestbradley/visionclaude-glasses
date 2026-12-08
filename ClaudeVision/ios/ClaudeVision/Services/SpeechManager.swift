@@ -371,9 +371,19 @@ class SpeechManager: NSObject, ObservableObject {
     /// Short two-note tone: rising = "I'm listening", falling = "stopped listening".
     private var earconPlayer: AVAudioPlayer?
     func playEarcon(up: Bool = true) {
-        let rate = 16000, dur = 0.09
+        playTones(up ? [660.0, 990.0] : [990.0, 660.0], duration: 0.09, gap: 0)
+    }
+
+    /// "Got it, working on it": two quick taps at one pitch, after he stops talking and the request is sent.
+    func playSentEarcon() {
+        playTones([1175.0, 1175.0], duration: 0.05, gap: 0.06)
+    }
+
+    private func playTones(_ freqs: [Double], duration dur: Double, gap: Double) {
+        let rate = 16000
         var pcm = [Int16]()
-        for f in (up ? [660.0, 990.0] : [990.0, 660.0]) {
+        for (k, f) in freqs.enumerated() {
+            if k > 0 && gap > 0 { pcm.append(contentsOf: [Int16](repeating: 0, count: Int(Double(rate) * gap))) }
             let n = Int(Double(rate) * dur)
             for i in 0..<n {
                 let env = min(1, Double(min(i, n - i)) / 160)

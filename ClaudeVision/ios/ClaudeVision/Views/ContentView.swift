@@ -220,7 +220,8 @@ struct ContentView: View {
             .padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
 
-            // State pill
+            // State pill (hidden while just waiting for the wake word)
+            if viewModel.state != .standby {
             HStack(spacing: 5) {
                 stateIcon
                     .font(.system(size: 11, weight: .medium))
@@ -234,6 +235,7 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
+            }
 
             if viewModel.isProcessing {
                 ProgressView()

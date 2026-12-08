@@ -43,6 +43,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published private(set) var cameraOn = false
     private var framesSinceStart = 0
     private var cameraStarting = false
+    private var cameraStartBegan = Date.distantPast
     private var cameraIdleTimer: Timer?
     private static let cameraIdleSeconds: TimeInterval = 20
     private var deviceSelector: AutoDeviceSelector?
@@ -276,17 +277,17 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     /// Turn the camera on (if needed) and return a fresh frame, or nil if none arrives in time.
     func captureFrame(timeout: TimeInterval = 6) async -> Data? {
-        if camera == nil {
-            await startCamera()
-            // Another caller may be mid-start (permission check); give it a moment.
-            for _ in 0..<30 where camera == nil && cameraStarting { try? await Task.sleep(for: .milliseconds(100)) }
+        // Never await the start itself: its permission check can hang while the phone is locked.
+        if camera == nil && cameraStarting && Date().timeIntervalSince(cameraStartBegan) > 10 {
+            print("[RayBan] Last camera start hung for over 10 s; trying again")
+            cameraStarting = false
         }
-        guard camera != nil else { return nil }
+        if camera == nil && !cameraStarting { Task { await self.startCamera() } }
         let deadline = Date().addingTimeInterval(timeout)
         // Skip the first few frames while exposure settles.
         let settle = Self.usesWiFiStreaming ? 12 : 8
         while Date() < deadline {
-            if framesSinceStart >= settle, let image = latestImage,
+            if camera != nil, framesSinceStart >= settle, let image = latestImage,
                let jpeg = image.jpegData(compressionQuality: jpegQuality) {
                 print("[RayBan] Captured frame after \(framesSinceStart) frames (\(jpeg.count) bytes)")
                 keepCameraAlive()
@@ -294,7 +295,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        print("[RayBan] No frame within \(timeout)s")
+        print("[RayBan] No frame within \(timeout)s (camera \(camera == nil ? "never started" : "started, \(framesSinceStart) frames"), starting: \(cameraStarting), app \(UIApplication.shared.applicationState == .background ? "in background" : "in foreground"))")
         keepCameraAlive()
         return latestFrame
     }
@@ -324,9 +325,11 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     func startCamera() async {
         guard let session = deviceSession, session.state == .started, camera == nil, !cameraStarting else { return }
         cameraStarting = true
+        cameraStartBegan = Date()
         defer { cameraStarting = false }
         framesSinceStart = 0
         let wearables = Wearables.shared
+        print("[RayBan] Starting camera (app \(UIApplication.shared.applicationState == .background ? "in background" : "in foreground"))")
         do {
             let status = try await wearables.checkPermissionStatus(.camera)
             print("[RayBan] Camera permission: \(status)")

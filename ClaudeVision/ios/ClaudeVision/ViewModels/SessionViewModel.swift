@@ -314,6 +314,7 @@ class SessionViewModel: ObservableObject {
     private var armed = false
     private var micRetryPending = false
     private var micFailures = 0
+    private var currentRequestId: UUID?
     private var armTimer: Timer?
     /// The last reply ended with a question, so a follow-up is expected.
     private var lastReplyAsked = false
@@ -551,8 +552,21 @@ class SessionViewModel: ObservableObject {
     }
 
     private func handleUserSpeech(_ text: String) async {
-        guard !isProcessing else { return }
+        guard !isProcessing else {
+            print("[Session] Busy with the last request; dropped: \"\(text)\"")
+            return
+        }
         isProcessing = true
+        // Safety net: never stay stuck "thinking" (lost reply, hung camera) and ignore him.
+        let requestId = UUID()
+        currentRequestId = requestId
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
+            guard let self, self.currentRequestId == requestId, self.isProcessing else { return }
+            print("[Session] No reply after 45 s; unsticking")
+            self.isProcessing = false
+            self.state = .idle
+            self.startListening()
+        }
 
         transcript.append(TranscriptMessage(role: .user, text: text))
         currentTranscription = ""

@@ -156,7 +156,7 @@ class SpeechManager: NSObject, ObservableObject {
 
     // Pause detection
     private var silenceTimer: Timer?
-    private var pauseThreshold: TimeInterval = 1.5
+    private var pauseThreshold: TimeInterval = 2.0
     var onSpeechPause: ((String) -> Void)?
     var onSpeechFinished: (() -> Void)?
     /// Recognition stopped by itself (error/timeout), not because speech was handled.
@@ -214,11 +214,21 @@ class SpeechManager: NSObject, ObservableObject {
     private var micRunning = false
     private var engineObserver: NSObjectProtocol?
 
+    /// What was heard before Apple's recognizer ended or finalized mid-request. Kept so a
+    /// request isn't cut off: only a real pause (pauseThreshold of silence) ends it.
+    private var carried = ""
+
     func startListening() throws {
         if isSpeaking { stopSpeaking() }
         endRecognition()
+        carried = ""
         if !micRunning || !audioEngine.isRunning { try startMic() }
+        beginRecognition()
+        isListening = true
+        transcribedText = ""
+    }
 
+    private func beginRecognition() {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
@@ -232,24 +242,38 @@ class SpeechManager: NSObject, ObservableObject {
             Task { @MainActor in
                 guard let self, self.recognitionRequest === request else { return }
                 if let result {
-                    self.transcribedText = result.bestTranscription.formattedString
-                    self.resetSilenceTimer()
-                    if result.isFinal { self.handleFinalResult() }
+                    let heard = result.bestTranscription.formattedString
+                    self.transcribedText = [self.carried, heard].filter { !$0.isEmpty }.joined(separator: " ")
+                    if !heard.isEmpty { self.resetSilenceTimer() }
+                    if result.isFinal { self.continueAfterRecognizerStopped(reason: "final") }
+                    return
                 }
                 if let error {
-                    // Apple ends recognition on its own (e.g. "no speech detected"
-                    // after silence). Tell the owner so it can restart while waiting
-                    // for the wake word, instead of silently going deaf.
                     let ns = error as NSError
                     print("[Speech] Recognition ended: \(ns.domain) \(ns.code)")
-                    self.stopListening()
-                    self.onRecognitionEnded?()
+                    if !self.transcribedText.trimmingCharacters(in: .whitespaces).isEmpty {
+                        // Mid-request: keep what was said and keep listening.
+                        self.continueAfterRecognizerStopped(reason: "error \(ns.code)")
+                    } else {
+                        // Apple ends recognition on its own after silence ("no speech").
+                        // Tell the owner so it restarts while waiting for the wake word.
+                        self.stopListening()
+                        self.onRecognitionEnded?()
+                    }
                 }
             }
         }
+    }
 
-        isListening = true
-        transcribedText = ""
+    /// Apple's recognizer finished a segment or stopped while the user may still be talking.
+    /// Keep the words so far, start a fresh recognition on the same (still running) mic, and
+    /// leave the silence timer running: the request ends only after a real pause.
+    private func continueAfterRecognizerStopped(reason: String) {
+        carried = transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        endRecognition()
+        print("[Speech] Recognizer \(reason) mid-request; continuing (\(carried.count) chars kept)")
+        beginRecognition()
+        if silenceTimer == nil { resetSilenceTimer() }
     }
 
     /// Turn the mic on: audio session, engine, and a tap that feeds whichever request is current.
@@ -312,6 +336,7 @@ class SpeechManager: NSObject, ObservableObject {
     func stopListening() {
         silenceTimer?.invalidate()
         silenceTimer = nil
+        carried = ""
         endRecognition()
         isListening = false
     }
@@ -339,17 +364,6 @@ class SpeechManager: NSObject, ObservableObject {
     private func handleSpeechPause() {
         let text = transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        stopListening()
-        onSpeechPause?(text)
-    }
-
-    private func handleFinalResult() {
-        let text = transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-            stopListening()
-            onRecognitionEnded?()
-            return
-        }
         stopListening()
         onSpeechPause?(text)
     }

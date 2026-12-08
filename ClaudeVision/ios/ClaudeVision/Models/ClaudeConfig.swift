@@ -21,10 +21,10 @@ struct ClaudeConfig: Codable {
     /// voice, "tts.my_voice"). Blank = ElevenLabs if set, else the iPhone voice.
     var homeAssistantVoice: String = ""
     /// "always": every sentence is sent. "wake": only sentences starting with
-    /// "Hey Mars" (or the wake word), right after a glasses button press, or as
+    /// "Hey Claude" (or the wake word), right after a glasses button press, or as
     /// a quick follow-up to a reply.
     var listenMode: String = "always"
-    var wakeWord: String = "Mars"
+    var wakeWord: String = "Claude"
 
     /// Host with whitespace, any scheme, path, or ":port" stripped, so a pasted
     /// "http://192.168.1.20:18790/" can't crash URL building.

@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Fast path for plain home commands ("turn off donut lamp").
+/// Fast path for plain home commands ("turn off desk lamp").
 ///
 /// Each sentence first goes to Home Assistant's built-in Assist agent, which
 /// matches commands against device names locally in well under a second. If it
@@ -16,7 +16,7 @@ struct HomeAssistantClient {
     /// Sentences that point at something ("turn that off", "lights in here",
     /// "this is the floor lamp") need the glasses image, so they skip the fast
     /// path and go straight to Claude.
-    /// Questions about his own life ("what time is my softball game") go to Claude: Home Assistant's
+    /// Questions about the user's own life ("what time is my dentist appointment") go to Claude: Home Assistant's
     /// matcher is fuzzy and answers those with the current time.
     static func isPersonalQuestion(_ text: String) -> Bool {
         let words = text.lowercased()

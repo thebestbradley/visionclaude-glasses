@@ -22,11 +22,16 @@ This is a fixed and updated version of [VisionClaude](https://github.com/mrdulas
 - **Works with a free Apple ID.** Video streams over Bluetooth Classic, so no paid Apple Developer account is needed. A paid account can switch on Wi-Fi video with one setting, at the glasses' full 720×1280 resolution.
 - **No more "Device unavailable" loop.** The app kept reconfiguring the Bluetooth audio while the glasses session started, which made the glasses refuse to connect. Audio is now set up once and allowed to settle first, as Meta's docs require.
 - **No race on startup.** The session waits until the SDK has actually found your glasses (the original failed with `noEligibleDevice`).
-- **Automatic retries,** clear error messages (firmware update needed, power-cycle the glasses), and the camera source is remembered between launches.
+- **Automatic retries,** clear error messages (firmware update needed, power-cycle the glasses).
 - **No launch crash.** The original had the author's computer name hard-coded as the server and force-unwrapped it. The host now starts blank, and pasted values like `http://192.168.1.20:18790/` are cleaned up.
 - **Security fixes on the Mac server.** The channel token could be read by any device on your Wi-Fi by faking a `Host: localhost` header. That's fixed, the files endpoint now requires the token, and the iMessage endpoint sanitizes recipients.
 - **No one else's secrets or settings.** The original repo shipped the author's Claude Code permissions file and MCP config (including a live API key). None of that is here; your own settings live in files git ignores.
 - **Works away from home.** An optional Away Host (your Mac's Tailscale name) is used automatically when the home address can't be reached, and the app reconnects when the phone moves between Wi-Fi and cellular.
+- **Glasses button and wake word.** Press the glasses' capture button once to talk, double-press to talk *and* show Claude what you're looking at, or say "Hey Claude" (any wake word you choose). Chimes tell you when it's listening, when your request was sent, and when it stopped.
+- **Camera only when needed.** The glasses camera stays off until you double-press or say something like "this", "look" or "that lamp", then turns off after 20 seconds. Saves a lot of glasses battery.
+- **Works with the phone locked in your pocket.** The mic stays running between requests, because iOS won't let a locked app turn it back on.
+- **Home Assistant built in (optional).** Plain commands go straight to Home Assistant in about a tenth of a second; "turn off that lamp" goes to Claude with what the glasses see. Replies can be spoken in any Home Assistant voice.
+- **Runs on an always-on server (optional),** so the glasses work with your Mac closed. Templates included.
 - **One setup script** that checks your tools, finds your Apple Team ID, generates the Xcode project, sets up Claude Code, and can install the app on your iPhone.
 
 ---
@@ -86,7 +91,7 @@ Your answers go in `ClaudeVision/ios/Config/Local.xcconfig`, which never gets co
    
    Tap **Connect** and allow **Local Network** access. You should get a green dot.
 3. Tap **Connect Glasses via Meta AI** and approve in Meta AI.
-4. Set **Camera Source → Meta Ray-Ban**. The first time, Meta AI asks for camera permission. Wear the glasses with the arms unfolded.
+4. Wear the glasses with the arms unfolded. The first time Claude needs the camera, Meta AI asks for camera permission.
 
 Now look at something and say *"What am I looking at?"*
 
@@ -114,6 +119,8 @@ Control your home from the glasses, quickly:
 - **Plain commands** ("turn off the desk lamp", "is the front door closed?") go straight from the phone to Home Assistant's built-in Assist matcher and happen in under a second. Claude isn't involved, so this works even if the Claude session is down.
 - **Anything it doesn't recognize** ("turn off that lamp") goes to Claude with what the glasses see. Give Claude Home Assistant's tools and it can work out which device you mean.
 
+Which way a sentence goes is decided on the phone: anything with pointing words ("this", "that lamp", "in here") or a double press goes to Claude with a picture, and questions about your own life ("what time is my appointment", "do I work tomorrow") skip Home Assistant, whose matcher is fuzzy and would answer them with the current time.
+
 Setup:
 
 1. In Home Assistant: your profile → Security → **Long-lived access tokens** → Create. Make sure the devices you want are exposed under Settings → Voice assistants → Expose.
@@ -128,18 +135,59 @@ Setup:
 }
 ```
 
-   and allow `mcp__homeassistant` in `session/.claude/settings.local.json`. It can only reach entities exposed to Assist.
+   and allow `mcp__homeassistant` in `session/.claude/settings.local.json`. It can only reach entities exposed to Assist, so expose what you want Claude to see (calendars too: exposing a calendar gives Claude Home Assistant's calendar tool).
+4. Optional, a voice: in the app's Settings → Home Assistant → **Voice**, pick any of your Home Assistant text-to-speech engines (Piper, a cloud voice, etc.). Replies stream as they're generated, so they start in about a second. Leave it blank for the iPhone's voice.
+
+### Teaching it your home
+
+So Claude knows which lamp is "that lamp" and which room you're in:
+
+1. Copy [`ClaudeVision/always-on/home-guide-template.md`](ClaudeVision/always-on/home-guide-template.md) somewhere Claude can read, and fill in your rooms and devices using the exact Home Assistant names. Adding Home Assistant aliases ("Desk Light" for "Desk Lamp") helps the fast path too.
+2. Put its path in place of `HOME_GUIDE_PATH` in `session/CLAUDE.md`, set `VISIONCLAUDE_REFERENCE_DIR` (in `.mcp.json`, under the visionclaude server's `env`) to a folder for photos, and allow `mcp__visionclaude__save_reference` plus Read/Edit of the guide in `settings.local.json`.
+3. Walk around, look at each device, double-press, and say *"this is the floor lamp."* Claude saves the photo and writes a line in the guide, then compares against those photos later.
 
 ## Running it on an always-on server
 
-The channel server and Claude Code session don't have to run on a Mac. Any always-on Linux machine with Claude Code and Bun works, so the glasses keep working with your laptop closed. Set `VISIONCLAUDE_HOST` to the server's Tailscale IP so it only listens on your tailnet, and `VISIONCLAUDE_NO_BROWSER=1`. Run `claude --dangerously-load-development-channels server:visionclaude` from the session folder inside tmux (it needs a terminal), under a service manager that restarts it. In the app, use the server's Tailscale name as the host.
+The channel server and Claude Code session don't have to run on a Mac. Any always-on Linux machine with Claude Code, Bun and tmux works, so the glasses keep working with your laptop closed or away. Ready-made files are in [`ClaudeVision/always-on/`](ClaudeVision/always-on/):
+
+1. Install Tailscale on the server and clone this repo there. Run `bun install` in `ClaudeVision/channel`.
+2. Make a session folder (e.g. `~/visionclaude-session`) and copy in:
+   - [`session-template/CLAUDE.md`](ClaudeVision/session-template/CLAUDE.md) → `CLAUDE.md` (edit to taste)
+   - `always-on/mcp.json.example` → `.mcp.json`. Set the paths, and `VISIONCLAUDE_HOST` to the server's Tailscale IP so it only listens on your tailnet.
+   - `always-on/settings.local.json.example` → `.claude/settings.local.json`
+3. Optional: save a Home Assistant token to `~/.config/visionclaude/ha-token` (`chmod 600`).
+4. Edit `SESSION_DIR` in `always-on/run.sh`, copy the three files in `always-on/systemd/` to `~/.config/systemd/user/`, then:
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable --now visionclaude.service visionclaude-fresh.timer
+   loginctl enable-linger $USER   # keep it running when you're logged out
+   ```
+   It restarts itself if it stops, and starts fresh at 4 a.m. so its context stays small.
+5. Run it by hand once (`tmux -L visionclaude attach -t visionclaude`) to sign in and accept any prompts. The development-channel prompt is answered automatically.
+6. In the app, use the server's Tailscale `.ts.net` name as the host, and the token from `~/.claude/channels/visionclaude/.channel-token` on the server.
+
+**Permissions:** you can't approve prompts from the glasses, so this setup uses Claude Code's `dontAsk` mode. Only the listed tools are allowed (replying, Home Assistant, reading and adding to your home guide, web search). Everything else is refused, and the shell and file writing are explicitly denied. Don't use `bypassPermissions`: anyone who has your token, or speaks near your glasses, could then run anything on the server. If you add other MCP servers, allow just the tools you'd be fine with Claude using unprompted.
+
+The session runs Claude Sonnet for speed (`--model sonnet` in `run.sh`). It uses your Claude subscription like any Claude Code session, but only when you actually talk to it.
 
 ## Using it
 
-- **No button.** The app listens all the time. When you pause for about a second and a half, it sends what you said plus what the glasses see.
-- **Tap the phone screen** to interrupt Claude mid-sentence.
-- **"Hey Meta" and the glasses' button still go to Meta AI,** not Claude.
-- **Claude still asks permission on your Mac** before doing anything beyond replying. Only VisionClaude's own reply tools are pre-approved (`session/.claude/settings.local.json`). Keep the terminal visible.
+| Do this | What happens |
+|---|---|
+| **Press** the glasses' capture button | Rising chime, then it listens. Talk, then pause. Sends without the camera. |
+| **Double-press** it | Same, but the camera turns on and Claude gets a picture of what you're looking at. |
+| Say **"Hey Claude, …"** | Only in **Listen → Wake word or button** mode (Settings → Voice & Speech). Pick any wake word there. |
+| Two quick taps | Your request was sent; the answer is on its way. |
+| Falling chime | It stopped listening; nothing was sent. |
+
+- In **Always** listen mode it sends everything you say after a pause of about a second and a half, no wake word.
+- After a reply it stops listening, unless the reply asked you a question: then you have a few seconds to answer without the wake word or a button.
+- Saying "this", "look", "see" or "that lamp" turns the camera on by itself, as you say it.
+- You can lock the phone and put it in your pocket.
+- **Tap the phone screen** to interrupt a reply.
+- "Hey Meta" still goes to Meta AI.
+- On a Mac, Claude still asks permission in the terminal before doing anything beyond replying (`session/.claude/settings.local.json`).
+- The app keeps a log at `Documents/visionclaude.log` on the phone. With the phone plugged in: `xcrun devicectl device copy from --device <id> --domain-type appDataContainer --domain-identifier <your bundle ID> --source Documents/visionclaude.log --destination ./visionclaude.log`
 
 ## Free vs paid Apple account
 
@@ -153,8 +201,9 @@ Apple only grants the Hotspot and Wi-Fi Info capabilities that Meta's SDK uses f
 
 ## Limitations
 
-- **Your Mac has to be on.** It must be awake with `./start.sh` running. At home the iPhone needs to be on the same Wi-Fi; away from home it needs Tailscale (see [Away from home](#away-from-home)). Don't expose port 18790 to the internet with port forwarding; the connection itself isn't encrypted.
-- **The app has to be open on screen.** Video pauses when it's in the background.
+- **Your Mac has to be on** (unless you [run it on a server](#running-it-on-an-always-on-server)). It must be awake with `./start.sh` running. At home the iPhone needs to be on the same Wi-Fi; away from home it needs Tailscale (see [Away from home](#away-from-home)). Don't expose port 18790 to the internet with port forwarding; the connection itself isn't encrypted.
+- **The app has to be running** (open it once; then you can lock the phone). Force-quitting it stops everything.
+- **Meta's button access is experimental** (DAT 1.1 Inputs) and may change.
 - **It's a developer setup** built on Meta's developer toolkit and Claude Code's development channels, not an App Store app.
 
 ## Troubleshooting
@@ -175,7 +224,9 @@ Apple only grants the Hotspot and Wi-Fi Info capabilities that Meta's SDK uses f
 
 ```
 ClaudeVision/
-├── channel/      Mac side: MCP channel server + WebSocket + dashboard (Bun)
+├── channel/      Mac/server side: MCP channel server + WebSocket + dashboard (Bun)
+├── session-template/  CLAUDE.md instructions for the glasses session
+├── always-on/    run.sh, systemd units, example .mcp.json / settings, home guide template
 ├── ios/          iPhone app (SwiftUI) — generated with XcodeGen from project.yml
 │   └── Config/   Base.xcconfig (defaults) + your Local.xcconfig (ignored)
 └── server/       Gateway Mode (standalone, uses an Anthropic API key) — unchanged from the original, not tested here

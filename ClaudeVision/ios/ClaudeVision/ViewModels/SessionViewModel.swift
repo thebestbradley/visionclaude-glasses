@@ -309,7 +309,7 @@ class SessionViewModel: ObservableObject {
         }
     }
 
-    /// Wake-word mode: true while what's said next will be sent without "Hey Mars"
+    /// Wake-word mode: true while what's said next will be sent without the wake word
     /// (after the wake word alone, a glasses button press, or a reply that asked a question).
     private var armed = false
     private var micRetryPending = false
@@ -324,7 +324,7 @@ class SessionViewModel: ObservableObject {
     private var wakeMode: Bool { config.listenMode == "wake" }
 
     /// Start the mic by itself once both Claude and the glasses video are up,
-    /// so "Hey Mars" works without pressing anything first. Waits a moment so
+    /// so the wake word works without pressing anything first. Waits a moment so
     /// the glasses' audio route isn't changed while their session is starting.
     func autoStartListening() {
         guard isConnected, frameSourceStatus.isConnected else { return }
@@ -386,7 +386,7 @@ class SessionViewModel: ObservableObject {
     }
 
     /// Returns the text to send, or nil to ignore it and keep listening.
-    /// Double press: turn the camera on and listen. The camera warms up while he talks.
+    /// Double press: turn the camera on and listen. The camera warms up while you talk.
     func lookPressed(_ source: String) {
         guard isConnected else { return }
         print("[Session] Look pressed (\(source))")
@@ -405,7 +405,7 @@ class SessionViewModel: ObservableObject {
         if !wakeMode { return stripped ?? text }
         if let rest = stripped {
             if rest.isEmpty {
-                // Just "Hey Mars": listen for the actual request.
+                // Just the wake word: listen for the actual request.
                 speechManager.playEarcon(up: true)
                 arm(for: Self.buttonWindow)
                 return nil
@@ -415,14 +415,15 @@ class SessionViewModel: ObservableObject {
         return armed ? text : nil
     }
 
-    /// "Hey Mars, turn off the lamp" -> "turn off the lamp"; "Hey Mars" -> "";
-    /// no wake word at the start -> nil. Accepts common mishearings of "Mars".
+    /// "Hey Claude, turn off the lamp" -> "turn off the lamp"; "Hey Claude" -> "";
+    /// no wake word at the start -> nil. Accepts common mishearings of some names.
     static func stripWakeWord(_ text: String, word: String) -> String? {
         let w = word.lowercased().trimmingCharacters(in: .whitespaces)
         guard !w.isEmpty else { return nil }
         var variants = [String]()
         // Longest first, so "Mark's" isn't cut short at "Mark".
         if w == "mars" { variants += ["mars's", "mark's", "mar's", "mars'", "marks", "mark"] }
+        if w == "claude" { variants += ["claude's", "cloud's", "clouds", "cloud", "claud", "clod"] }
         variants.append(NSRegularExpression.escapedPattern(for: w))
         let pattern = "^\\W*(?:(?:hey|hi|hay|okay|ok|yo)[\\s,]+)?(?:" + variants.joined(separator: "|") + ")\\b[\\s,.!?:;-]*"
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
@@ -482,8 +483,8 @@ class SessionViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Warm the camera up mid-sentence when he points at something ("this", "that lamp"),
-        // instead of waiting for him to finish talking.
+        // Warm the camera up mid-sentence when you point at something ("this", "that lamp"),
+        // instead of waiting for you to finish talking.
         speechManager.$transcribedText
             .receive(on: RunLoop.main)
             .sink { [weak self] partial in
@@ -558,7 +559,7 @@ class SessionViewModel: ObservableObject {
         }
         isProcessing = true
         speechManager.playSentEarcon()
-        // Safety net: never stay stuck "thinking" (lost reply, hung camera) and ignore him.
+        // Safety net: never stay stuck "thinking" (lost reply, hung camera) and ignore the user.
         let requestId = UUID()
         currentRequestId = requestId
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in

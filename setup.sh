@@ -150,6 +150,8 @@ cat > "$SESSION/.claude/settings.local.json" <<'EOF'
   }
 }
 EOF
+# Instructions for the glasses session (short spoken replies, camera, safety). Kept if you edited it.
+[ -f "$SESSION/CLAUDE.md" ] || cp "$REPO/ClaudeVision/session-template/CLAUDE.md" "$SESSION/CLAUDE.md"
 ok "Launch folder: session/ (start it with ./start.sh)"
 echo
 

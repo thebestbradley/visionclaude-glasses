@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "visionclaude": {
+      "command": "/home/YOU/.bun/bin/bun",
+      "args": ["run", "/home/YOU/visionclaude-glasses/ClaudeVision/channel/server.ts"],
+      "env": {
+        "VISIONCLAUDE_HOST": "100.x.y.z",
+        "VISIONCLAUDE_NO_BROWSER": "1",
+        "VISIONCLAUDE_REFERENCE_DIR": "/home/YOU/home-guide/photos"
+      }
+    },
+    "homeassistant": {
+      "type": "http",
+      "url": "http://127.0.0.1:8123/api/mcp",
+      "headers": { "Authorization": "Bearer ${HA_TOKEN}" }
+    }
+  }
+}

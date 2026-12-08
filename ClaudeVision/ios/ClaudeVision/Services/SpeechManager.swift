@@ -210,7 +210,7 @@ class SpeechManager: NSObject, ObservableObject {
     // The mic (audio engine + tap) stays on the whole time the app is connected; only the
     // recognition request starts and stops. While the phone is locked, iOS lets an app keep
     // recording but often refuses to start recording again, so the mic must never go off
-    // between requests. While Mars is speaking, buffers are simply dropped.
+    // between requests. While the reply is playing, buffers are simply dropped.
     private var micRunning = false
     private var engineObserver: NSObjectProtocol?
 
@@ -374,7 +374,7 @@ class SpeechManager: NSObject, ObservableObject {
         playTones(up ? [660.0, 990.0] : [990.0, 660.0], duration: 0.09, gap: 0)
     }
 
-    /// "Got it, working on it": two quick taps at one pitch, after he stops talking and the request is sent.
+    /// "Got it, working on it": two quick taps at one pitch, after you stop talking and the request is sent.
     func playSentEarcon() {
         playTones([1175.0, 1175.0], duration: 0.05, gap: 0.06)
     }

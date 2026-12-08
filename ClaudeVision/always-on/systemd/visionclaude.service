@@ -1,0 +1,13 @@
+[Unit]
+Description=VisionClaude: glasses Claude Code session
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/visionclaude-glasses/ClaudeVision/always-on/run.sh
+ExecStop=/usr/bin/tmux -L visionclaude kill-session -t visionclaude
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target

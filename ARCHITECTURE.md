@@ -7,21 +7,35 @@ Meta glasses ──BT Classic or Wi-Fi──▶ iPhone app ──WebSocket (LAN)
   camera frames                        RayBanManager                    ws://<mac-ip>:18790/ws            your session
   mic (Bluetooth HFP)                  SpeechManager (on-device STT)    token required                    tools + skills
                                                                               │
-  speakers ◀── Apple TTS / ElevenLabs ◀── reply tool ◀───────────────────────┘
+  speakers ◀── HA voice / Apple TTS ◀─── reply tool ◀───────────────────────┘
 ```
 
-1. **Glasses → iPhone.** Meta's Wearables Device Access Toolkit (`MWDATCore`, `MWDATCamera`, v1.1) streams camera frames. Audio uses the glasses as a normal Bluetooth headset (HFP).
-2. **iPhone → Mac.** When you pause speaking (`speechPauseThreshold`, default 1.5 s), the app sends the transcript plus the latest JPEG frame (`POST /upload`, multipart) to the channel server.
+1. **Glasses → iPhone.** Meta's Wearables Device Access Toolkit (`MWDATCore`, `MWDATCamera`, `MWDATInputs`, v1.1) streams camera frames on demand and reports button presses. Audio uses the glasses as a normal Bluetooth headset (HFP).
+2. **iPhone → Mac.** When you pause speaking (`speechPauseThreshold`, default 1.5 s), the app sends the transcript (plus one fresh JPEG frame if the request needs to see; `POST /upload`, multipart) to the channel server. Plain home commands go to Home Assistant instead (see below).
 3. **Mac → Claude.** `channel/server.ts` is an MCP server started by Claude Code (`start.sh` → `claude --dangerously-load-development-channels "server:visionclaude"`). It saves the image to `~/.claude/channels/visionclaude/inbox/` and pushes a channel notification into the running session.
-4. **Claude → glasses.** Claude calls the `reply` tool. The server broadcasts it over the WebSocket, optionally with ElevenLabs audio served from `/files/` (token required). Otherwise the phone speaks it with Apple TTS.
+4. **Claude → glasses.** Claude calls the `reply` tool. The server broadcasts it over the WebSocket and the phone speaks it: with a Home Assistant TTS engine if one is chosen (`/api/tts_get_url`, WAV, streamed into `AVAudioEngine` by `WAVStreamPlayer` so it starts before the file is complete), otherwise Apple TTS.
 
 ## Glasses lifecycle (`ios/ClaudeVision/Services/RayBanManager.swift`)
 
 1. **Register once.** `Wearables.shared.startRegistration()` opens Meta AI. Meta AI calls back via `claudevision://…?metaWearablesAction=register`, handled in `ClaudeVisionApp.onOpenURL`. With Developer Mode on and `MetaAppID = 0`, attestation is skipped.
 2. **Wait for a device.** An `AutoDeviceSelector` yields from `activeDeviceStream()`. A session is created only once a device is active; creating one earlier throws `noEligibleDevice`.
 3. **Let audio settle.** Wait until the input route is the glasses' HFP mic and has been stable for 2 s. Changing the audio route during session start makes the glasses answer "Device unavailable" until they're power-cycled.
-4. **Session → camera → stream.** `createSession` → `start()` → on `.started`, check/request camera permission → `addCamera(config:)` → `camera.stream.start()`.
-5. **Retry.** If the session stops on its own, retry up to 4 times (the counter resets after a successful stream), then show the power-cycle hint.
+4. **Session → inputs.** `createSession` → `start()` → on `.started`, `addInputs` (capture button, touchpad, action button). The camera is **not** started here.
+5. **Camera on demand.** `startCamera()` (permission check → `addCamera(config:)` → `stream.start()`) runs on a capture-button double press or when the live transcript contains pointing words. `captureFrame()` waits for ~10 frames so exposure settles, never awaits the start itself (its permission check can stall while the phone is locked), and `stopCamera()` runs after 20 s idle.
+6. **Retry.** If the session stops on its own, retry up to 4 times (the counter resets after a successful stream), then show the power-cycle hint.
+
+## Listening (`Services/SpeechManager.swift`, `ViewModels/SessionViewModel.swift`)
+
+- **The mic never turns off while connected.** `AVAudioEngine` and its input tap run continuously; only the `SFSpeechAudioBufferRecognitionRequest` starts and stops, and buffers are dropped while a reply plays. iOS lets a backgrounded app keep recording but often refuses to *start* recording again (`AVAudioEngine.start()` fails with `'what'`), so stopping the engine between requests made the app go deaf with the phone locked. The engine restarts itself on `AVAudioEngineConfigurationChange`.
+- **Recognition** is on-device. Apple ends a task after silence (`kAFAssistantErrorDomain 1110`); the app just starts a new one.
+- **Wake word mode.** Sentences are sent only if they start with the wake word (stripped, with common mishearings), or while "armed": after the bare wake word, a button press (10 s), or a reply ending in a question (8 s follow-up window).
+- **Chimes.** Rising = listening, two taps = sent, falling = stopped without sending.
+- **Background.** `UIBackgroundModes` audio + Bluetooth keep the app, WebSocket and glasses session alive with the screen locked.
+- **Log.** Every `print` also goes to `Documents/visionclaude.log` (`Services/FileLog.swift`).
+
+## Home Assistant fast path (`Services/HomeAssistantClient.swift`)
+
+Before a sentence goes to Claude, the app posts it to `api/conversation/process` with `agent_id: conversation.home_assistant` (the local intent matcher, 2.5 s timeout). An `action_done` or `query_answer` is spoken directly; anything else falls through to Claude. Sentences skip this path when they need to see (`needsVision`: this/that/here/it…, or a double press) or are personal questions (`isPersonalQuestion`), because the matcher is fuzzy and answers "what time is my appointment" with the current time. The token lives in the Keychain.
 
 ## Transport choice
 
@@ -36,7 +50,8 @@ Meta's SDK uses Wi-Fi for camera streaming only when the app has the Hotspot Con
 - `ios/project.yml`: XcodeGen spec. Run `xcodegen generate` (setup.sh does this).
 - `ios/Config/Base.xcconfig`: defaults (blank team, `com.example.visionclaude`, Bluetooth mode).
 - `ios/Config/Local.xcconfig`: your team, bundle ID and Wi-Fi option. Ignored by git.
-- `session/`: written by setup.sh with `.mcp.json` (absolute path to the channel server) and a minimal `.claude/settings.local.json`. Ignored by git.
+- `session/`: written by setup.sh with `.mcp.json` (absolute path to the channel server), a minimal `.claude/settings.local.json`, and `CLAUDE.md` from `session-template/`. Ignored by git.
+- `always-on/`: `run.sh` (Claude Code in a private tmux server, auto-answers the development-channel prompt), systemd user units (restart on exit, fresh start daily), example `.mcp.json` / `dontAsk` settings, and a home guide template. Channel server env: `VISIONCLAUDE_HOST` (bind address), `VISIONCLAUDE_NO_BROWSER`, `VISIONCLAUDE_REFERENCE_DIR` (where `save_reference` copies the latest frame).
 
 ## Channel server endpoints
 

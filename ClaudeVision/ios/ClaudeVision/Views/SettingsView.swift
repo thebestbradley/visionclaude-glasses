@@ -557,7 +557,7 @@ struct SettingsView: View {
                     settingIcon("text.bubble", color: .green)
                     Text("Wake Word")
                     Spacer()
-                    TextField("Mars", text: $config.wakeWord)
+                    TextField("Claude", text: $config.wakeWord)
                         .multilineTextAlignment(.trailing)
                         .autocorrectionDisabled()
                         .foregroundStyle(.secondary)

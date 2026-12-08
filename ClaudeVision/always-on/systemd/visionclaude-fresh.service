@@ -1,0 +1,6 @@
+[Unit]
+Description=Start the glasses Claude session fresh (keeps context small)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --user restart visionclaude.service

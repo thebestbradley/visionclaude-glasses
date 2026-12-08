@@ -456,6 +456,21 @@ class SessionViewModel: ObservableObject {
     }
 
     private func setupBindings() {
+        // Warm the camera up mid-sentence when he points at something ("this", "that lamp"),
+        // instead of waiting for him to finish talking.
+        speechManager.$transcribedText
+            .receive(on: RunLoop.main)
+            .sink { [weak self] partial in
+                guard let self, !self.rayBanManager.cameraOn, !partial.isEmpty,
+                      HomeAssistantClient.pointsAtSomething(partial) else { return }
+                let addressed = !self.wakeMode || self.armed
+                    || Self.stripWakeWord(partial, word: self.config.wakeWord) != nil
+                guard addressed else { return }
+                print("[Session] Pointing words heard, warming camera")
+                Task { await self.rayBanManager.startCamera() }
+            }
+            .store(in: &cancellables)
+
         speechManager.$transcribedText
             .receive(on: RunLoop.main)
             .assign(to: &$currentTranscription)

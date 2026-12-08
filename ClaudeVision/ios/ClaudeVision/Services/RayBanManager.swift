@@ -42,6 +42,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     /// The camera only runs on demand (double press, or a request that needs to see).
     @Published private(set) var cameraOn = false
     private var framesSinceStart = 0
+    private var cameraStarting = false
     private var cameraIdleTimer: Timer?
     private static let cameraIdleSeconds: TimeInterval = 20
     private var deviceSelector: AutoDeviceSelector?
@@ -275,7 +276,11 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
 
     /// Turn the camera on (if needed) and return a fresh frame, or nil if none arrives in time.
     func captureFrame(timeout: TimeInterval = 6) async -> Data? {
-        if camera == nil { await startCamera() }
+        if camera == nil {
+            await startCamera()
+            // Another caller may be mid-start (permission check); give it a moment.
+            for _ in 0..<30 where camera == nil && cameraStarting { try? await Task.sleep(for: .milliseconds(100)) }
+        }
         guard camera != nil else { return nil }
         let deadline = Date().addingTimeInterval(timeout)
         // Skip the first few frames while exposure settles.
@@ -317,7 +322,9 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     func startCamera() async {
-        guard let session = deviceSession, session.state == .started, camera == nil else { return }
+        guard let session = deviceSession, session.state == .started, camera == nil, !cameraStarting else { return }
+        cameraStarting = true
+        defer { cameraStarting = false }
         framesSinceStart = 0
         let wearables = Wearables.shared
         do {

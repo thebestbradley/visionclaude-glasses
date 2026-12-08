@@ -45,6 +45,9 @@ class SessionViewModel: ObservableObject {
         }
     }
     @Published var frameSourceStatus: FrameSourceStatus = .disconnected
+    @Published var glassesCameraOn = false
+    /// The next request was started with a double press, so it should include what the glasses see.
+    private var lookRequested = false
     @Published var rayBanFrame: UIImage?
     @Published var glassesBattery: Int?
     @Published var glassesCharging = false
@@ -82,6 +85,7 @@ class SessionViewModel: ObservableObject {
 
         rayBanManager.$batteryLevel.receive(on: RunLoop.main).assign(to: &$glassesBattery)
         rayBanManager.$isCharging.receive(on: RunLoop.main).assign(to: &$glassesCharging)
+        rayBanManager.$cameraOn.receive(on: RunLoop.main).assign(to: &$glassesCameraOn)
 
         // Forward Ray-Ban connection status
         rayBanManager.$connectionStatus
@@ -379,6 +383,20 @@ class SessionViewModel: ObservableObject {
     }
 
     /// Returns the text to send, or nil to ignore it and keep listening.
+    /// Double press: turn the camera on and listen. The camera warms up while he talks.
+    func lookPressed(_ source: String) {
+        guard isConnected else { return }
+        print("[Session] Look pressed (\(source))")
+        lookRequested = true
+        Task { await rayBanManager.startCamera() }
+        // A double press may arrive right after its first press already started listening.
+        if armed && speechManager.isListening {
+            scheduleDisarm(after: Self.buttonWindow)
+        } else {
+            talkPressed(source)
+        }
+    }
+
     private func gate(_ text: String) -> String? {
         let stripped = Self.stripWakeWord(text, word: config.wakeWord)
         if !wakeMode { return stripped ?? text }
@@ -467,6 +485,9 @@ class SessionViewModel: ObservableObject {
             }
         }
 
+        rayBanManager.onLookPressed = { [weak self] source in
+            Task { @MainActor in self?.lookPressed(source) }
+        }
         rayBanManager.onTalkPressed = { [weak self] source in
             Task { @MainActor in self?.talkPressed(source) }
         }
@@ -498,8 +519,11 @@ class SessionViewModel: ObservableObject {
         state = .thinking
         errorMessage = nil
 
+        let wantsLook = lookRequested || HomeAssistantClient.pointsAtSomething(text)
+        lookRequested = false
+
         // Fast path: plain home commands go straight to Home Assistant.
-        if config.homeAssistantFirst, let haURL = config.homeAssistantBaseURL,
+        if !wantsLook, !HomeAssistantClient.needsVision(text), config.homeAssistantFirst, let haURL = config.homeAssistantBaseURL,
            !HomeAssistantClient.needsVision(text) {
             let token = HomeAssistantToken.load()
             if !token.isEmpty,
@@ -525,7 +549,8 @@ class SessionViewModel: ObservableObject {
             image = cameraManager.consumeFrame()
             source = "iphone"
         case .rayBan:
-            image = rayBanManager.consumeFrame()
+            // Camera runs only on demand: a double press, or words like "this"/"that".
+            image = wantsLook ? await rayBanManager.captureFrame() : nil
             source = "rayban"
         }
 

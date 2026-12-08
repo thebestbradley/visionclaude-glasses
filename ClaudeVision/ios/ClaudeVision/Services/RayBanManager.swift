@@ -37,6 +37,13 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     /// Called on the main actor when a glasses button or touchpad press should
     /// start listening (capture button press, touchpad tap, action button).
     var onTalkPressed: ((String) -> Void)?
+    /// Called when the capture button is double-pressed: look (camera) and listen.
+    var onLookPressed: ((String) -> Void)?
+    /// The camera only runs on demand (double press, or a request that needs to see).
+    @Published private(set) var cameraOn = false
+    private var framesSinceStart = 0
+    private var cameraIdleTimer: Timer?
+    private static let cameraIdleSeconds: TimeInterval = 20
     private var deviceSelector: AutoDeviceSelector?
     private let sessionTokens = ListenerTokenBag()
     private let streamTokens = ListenerTokenBag()
@@ -235,10 +242,18 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         print("[RayBan] Session state: \(state)")
         switch state {
         case .started:
-            if camera == nil { Task { await self.startCamera() } }
+            // Glasses are ready: buttons and mic on, camera off until it's needed.
+            sessionAttempts = 0
+            connectionStatus = .connected
+            if let session = deviceSession { startInputs(session) }
         case .stopped:
             streamTokens.clear()
             camera = nil
+            cameraOn = false
+            cameraIdleTimer?.invalidate()
+            inputsTask?.cancel()
+            inputsTask = nil
+            inputs = nil
             deviceSession = nil
             sessionTokens.clear()
             isRunning = false
@@ -258,8 +273,52 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         }
     }
 
-    private func startCamera() async {
+    /// Turn the camera on (if needed) and return a fresh frame, or nil if none arrives in time.
+    func captureFrame(timeout: TimeInterval = 6) async -> Data? {
+        if camera == nil { await startCamera() }
+        guard camera != nil else { return nil }
+        let deadline = Date().addingTimeInterval(timeout)
+        // Skip the first few frames while exposure settles.
+        let settle = Self.usesWiFiStreaming ? 12 : 8
+        while Date() < deadline {
+            if framesSinceStart >= settle, let image = latestImage,
+               let jpeg = image.jpegData(compressionQuality: jpegQuality) {
+                print("[RayBan] Captured frame after \(framesSinceStart) frames (\(jpeg.count) bytes)")
+                keepCameraAlive()
+                return jpeg
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        print("[RayBan] No frame within \(timeout)s")
+        keepCameraAlive()
+        return latestFrame
+    }
+
+    /// Restart the idle countdown; the camera turns off after a quiet stretch to save battery.
+    func keepCameraAlive() {
+        cameraIdleTimer?.invalidate()
+        cameraIdleTimer = Timer.scheduledTimer(withTimeInterval: Self.cameraIdleSeconds, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.stopCamera() }
+        }
+    }
+
+    func stopCamera() {
+        cameraIdleTimer?.invalidate()
+        cameraIdleTimer = nil
+        guard camera != nil else { return }
+        print("[RayBan] Camera off (idle)")
+        streamTokens.clear()
+        camera?.stop()
+        camera = nil
+        cameraOn = false
+        isRunning = false
+        latestFrame = nil
+        latestImage = nil
+    }
+
+    func startCamera() async {
         guard let session = deviceSession, session.state == .started, camera == nil else { return }
+        framesSinceStart = 0
         let wearables = Wearables.shared
         do {
             let status = try await wearables.checkPermissionStatus(.camera)
@@ -290,6 +349,8 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                 return
             }
             camera = newCamera
+            cameraOn = true
+            keepCameraAlive()
             let stream = newCamera.stream
 
             stream.statePublisher.listen { [weak self] (state: StreamState) in
@@ -299,16 +360,14 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                     switch state {
                     case .streaming:
                         self.isRunning = true
-                        self.sessionAttempts = 0
-                        self.connectionStatus = .connected
                     case .stopped:
                         self.isRunning = false
                         self.streamTokens.clear()
                         self.camera?.stop()
                         self.camera = nil
-                        if self.deviceSession != nil { self.connectionStatus = .disconnected }
+                        self.cameraOn = false
                     default:
-                        self.connectionStatus = .connecting
+                        break
                     }
                 }
             }.store(in: streamTokens)
@@ -319,6 +378,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
                     guard let self else { return }
                     self.latestImage = image
                     self.frameCount += 1
+                    self.framesSinceStart += 1
                     let now = Date()
                     if now.timeIntervalSince(self.lastCaptureTime) >= self.frameInterval {
                         self.lastCaptureTime = now
@@ -335,13 +395,12 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             stream.errorPublisher.listen { [weak self] (error: StreamError) in
                 Task { @MainActor [weak self] in
                     print("[RayBan] Stream error: \(error)")
-                    self?.connectionStatus = .error(error.localizedDescription)
+                    self?.stopCamera()
                 }
             }.store(in: streamTokens)
 
             print("[RayBan] Starting camera stream...")
             stream.start()
-            startInputs(session)
         } catch {
             print("[RayBan] addCamera failed: \(error)")
             connectionStatus = .error(error.localizedDescription)
@@ -367,6 +426,10 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             inputsTask = Task { @MainActor [weak self] in
                 for await event in newInputs.events {
                     print("[RayBan] Input: \(event)")
+                    if case .capture(.doublePress, _, _) = event {
+                        self?.onLookPressed?("capture button double press")
+                        continue
+                    }
                     let label: String?
                     switch event {
                     case .capture(let press, _, _): label = press == .shortPress ? "capture button" : nil
@@ -388,9 +451,12 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         inputs = nil
         sessionAttempts = 0
         startAfterRegistration = false
+        cameraIdleTimer?.invalidate()
+        cameraIdleTimer = nil
         streamTokens.clear()
         camera?.stop()
         camera = nil
+        cameraOn = false
         let session = deviceSession
         deviceSession = nil
         sessionTokens.clear()

@@ -156,7 +156,11 @@ struct ContentView: View {
                                 colors: [.anthropicOrange.opacity(0.6), .anthropicOrange.opacity(0.2)],
                                 startPoint: .top, endPoint: .bottom
                             ))
-                        if viewModel.frameSourceStatus.isConnected {
+                        if viewModel.frameSourceStatus.isConnected && !viewModel.glassesCameraOn {
+                            Text("Camera off · double-press to look")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else if viewModel.frameSourceStatus.isConnected {
                             ProgressView()
                                 .tint(.anthropicOrange)
                                 .scaleEffect(1.1)

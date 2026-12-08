@@ -231,7 +231,7 @@ class SessionViewModel: ObservableObject {
     }
 
     func disconnect() {
-        speechManager.stopListening()
+        speechManager.shutdownMic()
         speechManager.stopSpeaking()
         cameraManager.stop()
         rayBanManager.stop()
@@ -451,7 +451,7 @@ class SessionViewModel: ObservableObject {
                 print("[Session] Mic start failed (\(micFailures)x): \(error.localizedDescription); retrying")
             }
             // A stale engine keeps failing after the audio route changes while locked: rebuild it.
-            if micFailures >= 2 { speechManager.rebuildAudioEngine() }
+            if micFailures >= 3 { speechManager.rebuildAudioEngine() }
             if !micRetryPending {
                 micRetryPending = true
                 let delay = micFailures < 3 ? 1.0 : 2.5
@@ -537,7 +537,7 @@ class SessionViewModel: ObservableObject {
 
         NotificationCenter.default.publisher(for: .audioInterruptionBegan)
             .sink { [weak self] _ in
-                self?.speechManager.stopListening()
+                self?.speechManager.shutdownMic()
                 self?.speechManager.stopSpeaking()
                 self?.state = .idle
             }

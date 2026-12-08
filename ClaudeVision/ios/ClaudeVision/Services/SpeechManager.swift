@@ -136,7 +136,7 @@ class SpeechManager: NSObject, ObservableObject {
     private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine = AVAudioEngine()
 
     // TTS — ElevenLabs (direct REST, no package)
     private var elevenLabsClient: ElevenLabsTTSClient?
@@ -274,6 +274,15 @@ class SpeechManager: NSObject, ObservableObject {
         isListening = true
         transcribedText = ""
         print("[Speech] Listening (\(recordingFormat.sampleRate) Hz)")
+    }
+
+    /// Throw away the audio engine and make a new one. After the glasses' audio link
+    /// changes while the phone is locked, the old engine can refuse to start again.
+    func rebuildAudioEngine() {
+        stopListening()
+        audioEngine = AVAudioEngine()
+        try? AVAudioSession.sharedInstance().setActive(true)
+        print("[Speech] Rebuilt audio engine")
     }
 
     func stopListening() {

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import AVFoundation
 import UIKit
 
 enum SessionState: String {
@@ -312,6 +313,7 @@ class SessionViewModel: ObservableObject {
     /// (after the wake word alone, a glasses button press, or a reply that asked a question).
     private var armed = false
     private var micRetryPending = false
+    private var micFailures = 0
     private var armTimer: Timer?
     /// The last reply ended with a question, so a follow-up is expected.
     private var lastReplyAsked = false
@@ -437,14 +439,22 @@ class SessionViewModel: ObservableObject {
         do {
             speechManager.contextualStrings = ["Hey \(config.wakeWord)", config.wakeWord]
             try speechManager.startListening()
+            if micFailures > 0 { print("[Session] Mic back after \(micFailures) failed starts") }
+            micFailures = 0
             state = (wakeMode && !armed) ? .standby : .listening
             errorMessage = nil
         } catch {
+            micFailures += 1
             errorMessage = "Mic: \(error.localizedDescription)"
-            print("[Session] Mic start failed: \(error.localizedDescription); retrying")
+            if micFailures == 1 || micFailures % 10 == 0 {
+                print("[Session] Mic start failed (\(micFailures)x): \(error.localizedDescription); retrying")
+            }
+            // A stale engine keeps failing after the audio route changes while locked: rebuild it.
+            if micFailures >= 2 { speechManager.rebuildAudioEngine() }
             if !micRetryPending {
                 micRetryPending = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                let delay = micFailures < 3 ? 1.0 : 2.5
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self else { return }
                     self.micRetryPending = false
                     if self.isConnected && !self.speechManager.isListening && !self.speechManager.isSpeaking && !self.isProcessing {
@@ -456,6 +466,21 @@ class SessionViewModel: ObservableObject {
     }
 
     private func setupBindings() {
+        // When the glasses' audio link comes back, get the mic going again right away.
+        NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.micFailures > 0, self.isConnected,
+                      !self.speechManager.isListening, !self.speechManager.isSpeaking, !self.isProcessing else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self, !self.speechManager.isListening else { return }
+                    print("[Session] Audio route changed; retrying mic")
+                    self.speechManager.rebuildAudioEngine()
+                    self.startListening()
+                }
+            }
+            .store(in: &cancellables)
+
         // Warm the camera up mid-sentence when he points at something ("this", "that lamp"),
         // instead of waiting for him to finish talking.
         speechManager.$transcribedText
@@ -538,7 +563,8 @@ class SessionViewModel: ObservableObject {
         lookRequested = false
 
         // Fast path: plain home commands go straight to Home Assistant.
-        if !wantsLook, !HomeAssistantClient.needsVision(text), config.homeAssistantFirst, let haURL = config.homeAssistantBaseURL,
+        if !wantsLook, !HomeAssistantClient.needsVision(text), !HomeAssistantClient.isPersonalQuestion(text),
+           config.homeAssistantFirst, let haURL = config.homeAssistantBaseURL,
            !HomeAssistantClient.needsVision(text) {
             let token = HomeAssistantToken.load()
             if !token.isEmpty,

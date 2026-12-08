@@ -16,6 +16,23 @@ struct HomeAssistantClient {
     /// Sentences that point at something ("turn that off", "lights in here",
     /// "this is the floor lamp") need the glasses image, so they skip the fast
     /// path and go straight to Claude.
+    /// Questions about his own life ("what time is my softball game") go to Claude: Home Assistant's
+    /// matcher is fuzzy and answers those with the current time.
+    static func isPersonalQuestion(_ text: String) -> Bool {
+        let words = text.lowercased()
+            .components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'")).inverted)
+            .filter { !$0.isEmpty }
+        guard let first = words.first else { return false }
+        let questionStarts: Set<String> = ["what", "what's", "whats", "when", "when's", "where", "where's", "who",
+            "who's", "why", "how", "how's", "is", "are", "do", "does", "did", "will", "can", "should", "which", "am"]
+        let isQuestion = questionStarts.contains(first) || text.trimmingCharacters(in: .whitespaces).hasSuffix("?")
+        guard isQuestion else { return false }
+        let personal: Set<String> = ["my", "i", "i'm", "me", "game", "practice", "schedule", "calendar", "shift",
+            "work", "working", "class", "school", "meeting", "event", "appointment", "tomorrow", "tonight",
+            "week", "weekend", "email", "text", "texts", "reminder", "reminders", "plex", "movie", "show"]
+        return !Set(words).isDisjoint(with: personal)
+    }
+
     /// Narrower than needsVision: only phrases that clearly point at something in view,
     /// so the camera turns on by itself for "turn off that lamp" but not "is it going to rain".
     static func pointsAtSomething(_ text: String) -> Bool {

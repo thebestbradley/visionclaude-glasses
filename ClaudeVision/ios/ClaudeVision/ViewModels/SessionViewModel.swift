@@ -31,7 +31,7 @@ class SessionViewModel: ObservableObject {
             )
             speechManager.setVoice(config.elevenLabsVoiceId)
             speechManager.configureHomeAssistantVoice(baseURL: config.homeAssistantBaseURL, engineId: config.homeAssistantVoice)
-            speechManager.setPauseThreshold(config.speechPauseThreshold)
+            applyFilmingMode()
             config.save()
         }
     }
@@ -467,6 +467,12 @@ class SessionViewModel: ObservableObject {
         }
     }
 
+    /// Filming mode keeps the glasses camera on and sends after ~1 s of quiet instead of the usual pause.
+    func applyFilmingMode() {
+        speechManager.setPauseThreshold(config.filmingMode ? min(config.speechPauseThreshold, 1.0) : config.speechPauseThreshold)
+        rayBanManager.keepCameraOn = config.filmingMode
+    }
+
     private func setupBindings() {
         // When the glasses' audio link comes back, get the mic going again right away.
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
@@ -534,7 +540,7 @@ class SessionViewModel: ObservableObject {
             Task { @MainActor in self?.talkPressed(source) }
         }
 
-        speechManager.setPauseThreshold(config.speechPauseThreshold)
+        applyFilmingMode()
 
         NotificationCenter.default.publisher(for: .audioInterruptionBegan)
             .sink { [weak self] _ in

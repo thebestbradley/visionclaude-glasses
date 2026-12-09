@@ -456,6 +456,13 @@ struct SettingsView: View {
 
     private var rayBanSection: some View {
         Section {
+            Toggle(isOn: $config.filmingMode) {
+                HStack(spacing: 14) {
+                    settingIcon("video.fill", color: .red)
+                    Text("Filming mode")
+                }
+            }
+
             // Device row
             HStack(spacing: 14) {
                 ZStack {

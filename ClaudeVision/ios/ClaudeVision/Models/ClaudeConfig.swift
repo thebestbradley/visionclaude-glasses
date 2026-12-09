@@ -17,6 +17,8 @@ struct ClaudeConfig: Codable {
     var homeAssistantURL: String = ""
     /// Try Home Assistant's own command matching before Claude.
     var homeAssistantFirst: Bool = true
+    /// Filming a demo: camera stays on and requests send after a shorter pause.
+    var filmingMode: Bool = false
     /// Home Assistant speech engine to speak replies with (e.g. a Fish Audio
     /// voice, "tts.my_voice"). Blank = ElevenLabs if set, else the iPhone voice.
     var homeAssistantVoice: String = ""
@@ -137,6 +139,7 @@ extension ClaudeConfig {
         awayHost = try c.decodeIfPresent(String.self, forKey: .awayHost) ?? awayHost
         homeAssistantURL = try c.decodeIfPresent(String.self, forKey: .homeAssistantURL) ?? homeAssistantURL
         homeAssistantFirst = try c.decodeIfPresent(Bool.self, forKey: .homeAssistantFirst) ?? homeAssistantFirst
+        filmingMode = try c.decodeIfPresent(Bool.self, forKey: .filmingMode) ?? filmingMode
         homeAssistantVoice = try c.decodeIfPresent(String.self, forKey: .homeAssistantVoice) ?? homeAssistantVoice
         listenMode = try c.decodeIfPresent(String.self, forKey: .listenMode) ?? listenMode
         wakeWord = try c.decodeIfPresent(String.self, forKey: .wakeWord) ?? wakeWord

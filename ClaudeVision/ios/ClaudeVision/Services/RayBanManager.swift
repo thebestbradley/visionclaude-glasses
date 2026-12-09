@@ -250,7 +250,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
             sessionAttempts = 0
             connectionStatus = .connected
             if let session = deviceSession { startInputs(session) }
-            if cameraAfterRestart {
+            if cameraAfterRestart || keepCameraOn {
                 cameraAfterRestart = false
                 Task { await self.startCamera() }
             }
@@ -307,8 +307,19 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     }
 
     /// Restart the idle countdown; the camera turns off after a quiet stretch to save battery.
+    /// Filming mode: the camera stays on, so "turn this on" doesn't wait for it to start.
+    var keepCameraOn = false {
+        didSet {
+            guard keepCameraOn != oldValue else { return }
+            print("[RayBan] Filming mode \(keepCameraOn ? "on: camera stays on" : "off")")
+            if keepCameraOn { cameraIdleTimer?.invalidate(); Task { await self.startCamera() } }
+            else if camera != nil { keepCameraAlive() }
+        }
+    }
+
     func keepCameraAlive() {
         cameraIdleTimer?.invalidate()
+        if keepCameraOn { return }
         cameraIdleTimer = Timer.scheduledTimer(withTimeInterval: Self.cameraIdleSeconds, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.stopCamera() }
         }
